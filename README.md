@@ -1,0 +1,117 @@
+# ESWebView
+
+EuroScope plugin that puts a small web browser in a window inside the main one, for documentation, charts and PDFs.
+
+It looks and works like ESMiniView: each window can be moved, resized, collapsed and hidden, and there can be several. Each window can have tabs.
+
+## Using a window
+
+The window starts with your bookmarks. Choose one, or type an address or words to search for in the address bar. The menu button at the top left goes to the bookmarks and back to the page.
+
+| Action | Effect |
+|---|---|
+| Drag the title bar | Move |
+| Drag an edge or corner | Resize |
+| Double click the title bar, or the arrow button | Collapse to the title bar, and back |
+| Mouse wheel | Scroll |
+| Ctrl + mouse wheel | Zoom. Each tab keeps its zoom |
+| Star, or Ctrl + D | Bookmark the page, or edit its bookmark |
+| Ctrl + L | Go to the address bar |
+| Shift + click a link | Open it in another mini window |
+| Close button | Hide the window. It keeps its page and place |
+| Right click the title bar | Menu with these and more: zoom, address bar on or off, open in your normal browser, more windows |
+| Right click a page or link | Edge's own menu, with bookmarking on top |
+
+### Tabs
+
+The **+** next to the star opens a tab. With more than one, they show in a strip under the address bar.
+
+| Action | Effect |
+|---|---|
+| Click a tab | Show it |
+| Its cross, or middle click | Close it |
+| Right click a tab | Move it left, right or to a new window, or close the others |
+| Ctrl + click or middle click a link or bookmark | Open it in a new tab. Links open behind the page you are on |
+| Ctrl + T, Ctrl + W | New tab, close tab, while the window has the keyboard |
+| Ctrl + Tab, Ctrl + Shift + Tab | Next and previous tab, likewise |
+
+When there is no room for all tabs, a button at the end of the strip lists them. Closing the last tab leaves the window with its bookmarks.
+
+### The keyboard
+
+Opening a page and scrolling leave the keyboard with EuroScope's command line. Clicking in a page or a field takes it, and the frame turns blue while it is there. **Esc**, or a click on EuroScope, gives it back.
+
+### PDFs
+
+PDFs open in Edge's viewer, with zoom, search, rotation and page fitting. A PDF that a site offers as a download is shown too, instead of being saved. The save button of the viewer keeps a copy. **Open a PDF or web page from a file...** in the bookmarks opens one from your disk, and it can be bookmarked like any page.
+
+## Bookmarks and their commands
+
+A bookmark can have a dot command, which opens it from EuroScope's command line. `.vukdocs` for the VATSIM UK docs is there from the start.
+
+To make one, press the star on any page and fill in **Command**. Right click a bookmark in the list to change it, move it or remove it. It can all be typed as well:
+
+| Command | Effect |
+|---|---|
+| `.vukdocs` | Open the bookmark in the window used last, showing it if it was hidden |
+| `.vukdocs tab` | Open it in a new tab |
+| `.vukdocs 2` / `.vukdocs 2 tab` / `.vukdocs new` | Open it in window 2, in a new tab there, or in a new window |
+| `.webview bookmark .sops` | Give the page that is open the command `.sops` |
+| `.webview bookmark .sops docs.vatsim.uk Name of it` | The same for any address. The name may be left out |
+| `.webview unbookmark .sops` | Remove the bookmark |
+| `.webview bookmarks` | List them in the `ESWebView` chat tab |
+
+**Commands with text.** `%s` in an address is replaced by what you type after the command. With `https://metar.vatsim.net/%s` as the address of `.wx`, `.wx EGLL` opens the weather for Heathrow.
+
+EuroScope's own commands and aliases come first, so a bookmark cannot use one of their names.
+
+Bookmarks are shared by all profiles and saved at once, in `%APPDATA%\ESWebView\bookmarks.txt`. The file can be edited by hand, also while EuroScope is running.
+
+## Window commands
+
+| Command | Effect |
+|---|---|
+| `.webview` | Hide all windows, or show them all when none is showing |
+| `.webview on` / `.webview off` | Show or hide all |
+| `.webview open docs.vatsim.uk` | Open an address, or search for words |
+| `.webview tab` | Open a tab. An address may follow |
+| `.webview tab 2` | Go to the second tab |
+| `.webview zoom 80` | Zoom, in percent. Without a number, 100 |
+| `.webview reload` | Load the pages again |
+| `.webview reset` | Show all windows at their first size, staggered from the top left |
+| `.webview new` | Open another window. An address may follow |
+| `.webview list` | List the windows |
+| `.webview 2` | Show or hide window 2. `on`, `off`, `open`, `tab`, `zoom`, `reload`, `reset` and `bookmark` work here too |
+| `.webview 2 name Charts` | Give window 2 a name for its title bar. Without a name, take it away |
+| `.webview 2 remove` | Remove window 2 |
+
+The place, size and tabs of every window are kept with the profile's plug-in settings. EuroScope asks to save those when it closes.
+
+## Good to know
+
+- Pages run in Edge processes outside EuroScope. A page that is out of sight, in a hidden or collapsed window or behind another tab, is put to sleep. After a restart, tabs load when you first go to them.
+- Sign-ins and cookies are kept in `%LOCALAPPDATA%\ESWebView`, apart from your normal browser.
+- Sites that sign in through a pop-up window may not work.
+- After you unload the plugin, EuroScope keeps the DLL file in use until it is closed.
+- There is a limit of 20 windows, and of 20 tabs in each. Every page takes memory like a tab in your normal browser.
+
+## Install
+
+Build **Release | Win32**, or use `bin\Win32\Release\ESWebView.dll` if it is there. In EuroScope: Other SET → Plug-ins → Load, and select the DLL. There are no display types to allow.
+
+It needs the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and usually present on Windows 10. If it is missing, the window says so and links to it.
+
+## Build
+
+Requires Visual Studio 2022 or 2026 with the C++ desktop workload. The EuroScope and WebView2 SDK files are in [ESWebView/sdk](ESWebView/sdk).
+
+Open [ESWebView.sln](ESWebView.sln), choose **Release** and **Win32**, and build. Do not build x64: EuroScope will not load it.
+
+## Tests
+
+`tests\build.ps1` builds two programs into `tests\bin`. Neither needs EuroScope.
+
+| Program | Purpose |
+|---|---|
+| `unit_tests` | Checks addresses, bookmarks, commands, window placement and tab sizes |
+| `browser_test [--mta] [folder for pictures]` | Runs real windows over a stand-in for EuroScope, using the mouse and keyboard for about a minute. `--mta` does it in the COM mode that some other plugins put EuroScope in, so run it both ways |
