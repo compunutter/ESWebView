@@ -48,6 +48,7 @@ public:
 
 	// Starting takes a moment. What is asked for before that is done afterwards.
 	void Navigate(const std::wstring& address);
+	void Restore(const std::wstring& scroll);	// what Scroll() said, for the page asked for next
 	void Back();
 	void Forward();
 	void Reload();
@@ -63,7 +64,9 @@ public:
 	bool CanGoBack() const;
 	bool CanGoForward() const;
 	bool IsLoading() const;
-	double Zoom() const;
+	double Zoom() const;			// for web pages
+	double ZoomNow() const;			// of the page, which for a PDF is another matter
+	std::wstring Scroll() const;	// how far down the page is, or empty while that is unknown
 
 	// Lets go of what all browsers share, once the last one is gone.
 	static void Shutdown();

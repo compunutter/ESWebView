@@ -79,6 +79,8 @@ static std::string Answer(const std::string& path)
 		body = "<title>Page One \xE2\x80\x93 \xC3\xA9</title><body style='margin:0'><a id=a target=_blank href=/two style='display:block;height:100vh;background:#cde'>to two</a>";
 	else if (path == "/two")
 		body = "<title>Page Two</title><input autofocus style='width:90%;height:200px'>";
+	else if (path == "/long")
+		body = "<title>Long</title><div style='height:5000px;background:linear-gradient(#fff,#08f)'></div>";
 	else if (path == "/chart.pdf" || path == "/get?chart=1")
 	{
 		type = "application/pdf";
@@ -153,7 +155,7 @@ struct Host : MiniWindowHost
 	{
 		WindowSettings settings = beside.Settings();
 		OffsetRect(&settings.place, 40, 40);
-		settings.tabs.assign(1, { address, std::wstring(), beside.Zoom() });
+		settings.tabs.assign(1, { address, std::wstring(), beside.Zoom(), std::wstring() });
 		windows.push_back(std::make_unique<MiniWindow>(static_cast<int>(windows.size()) + 1, s_Main, settings, *this));
 	}
 	void RemoveWindow(MiniWindow&) {}
@@ -320,8 +322,8 @@ int wmain(int count, wchar_t** arguments)
 	}
 	std::thread([]
 	{
-		Sleep(100000);
-		printf("FAILED  stopped after 100 seconds. Last check: %s. Last message: 0x%x\n", s_Last.load(), s_Message.load());
+		Sleep(130000);
+		printf("FAILED  stopped after 130 seconds. Last check: %s. Last message: 0x%x\n", s_Last.load(), s_Message.load());
 		TerminateProcess(GetCurrentProcess(), 2);
 	}).detach();
 	CoInitializeEx(NULL, mta ? COINIT_MULTITHREADED : COINIT_APARTMENTTHREADED);
@@ -460,9 +462,11 @@ int wmain(int count, wchar_t** arguments)
 		Check("nothing typed there went to EuroScope", s_Stolen == 0 && TextOf(s_Line).empty());
 		Check("and the keyboard is back", Wait(listening, 2000));
 
-		window.SetZoom(0.8);
 		window.Open(site + L"/one");
 		Wait([&] { return shows(L"Page One \u2013 \u00E9"); });
+		Pause(1500);
+		window.SetZoom(0.8);
+		Pause(300);
 		window.Open(L"http://localhost:" + site.substr(site.rfind(L':') + 1) + L"/two");
 		Wait([&] { return shows(L"Page Two"); });
 		Pause(500);
@@ -476,6 +480,39 @@ int wmain(int count, wchar_t** arguments)
 		window.Show(true);
 		Pause(500);
 		Picture(L"7-shown-again", mini);
+
+		// Scrolled by hand, then opened again from the settings. Those are halved, position
+		// and height alike, so that only a page that was really scrolled gives the same.
+		for (const wchar_t* path : { L"/long", L"/get?chart=1" })
+		{
+			const bool pdf = path[1] == L'g';
+			const auto scroll = [](const MiniWindow& of) { int at = -1, height = 0; swscanf_s(of.Settings().tabs[0].scroll.c_str(), L"%d %d", &at, &height); return std::make_pair(at, height); };
+			window.Open(site + path);
+			Check(pdf ? "where a PDF is scrolled to is known" : "where a page is scrolled to is known", Wait([&] { return window.Address() == site + path && scroll(window).first == 0; }));
+			POINT middle = { 300, 300 };
+			ClientToScreen(mini, &middle);
+			SetCursorPos(middle.x, middle.y);
+			Pause(100);
+			if (InFront())
+				mouse_event(MOUSEEVENTF_WHEEL, 0, 0, static_cast<DWORD>(-2 * WHEEL_DELTA), 0);
+			Pause(2500);
+			Check("and leaves the zoom of web pages alone", std::abs(window.Zoom() - 0.8) < 0.01);
+			if (pdf)
+			{
+				Check("and a PDF that fits the window is not taken for zoomed", window.Settings().tabs[0].scroll.find(L' ') == window.Settings().tabs[0].scroll.rfind(L' '));
+				window.SetZoom(1.5);	// as the user would, which is to come back too
+				Pause(2500);
+				Check("a PDF has a zoom of its own", window.Settings().tabs[0].scroll.find(L" 1500") != std::wstring::npos && std::abs(window.Zoom() - 0.8) < 0.01);
+			}
+			const auto left = scroll(window);
+			Check("and follows the mouse wheel", left.first > 0);
+			WindowSettings saved = window.Settings();
+			saved.tabs[0].scroll = std::to_wstring(left.first / 2) + L" " + std::to_wstring(left.second / 2) + (pdf ? L" 1500" : L"");
+			host.windows.push_back(std::make_unique<MiniWindow>(2, s_Main, saved, host));
+			Check("it comes back there", Wait([&] { const auto now = scroll(*host.windows[1]); return now.second == left.second && std::abs(now.first - left.first) <= 3; }));
+			Picture(pdf ? L"A-pdf-scrolled" : L"A-page-scrolled", MiniWindowAt(0) == mini ? MiniWindowAt(1) : MiniWindowAt(0));
+			host.windows.resize(1);
+		}
 
 		// The way MiniWindow opens its file dialog, which is cancelled as soon as it is there.
 		std::atomic<bool> opened{ false };

@@ -46,11 +46,11 @@ HWND FindMainWindow()
 }
 
 // Not with the settings of a profile, because the bookmarks are for all of them.
-std::wstring BookmarksPath()
+std::wstring DataPath(const wchar_t* name)
 {
 	wchar_t folder[MAX_PATH] = L"";
 	SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, SHGFP_TYPE_CURRENT, folder);
-	return std::wstring(folder) + L"\\ESWebView\\bookmarks.txt";
+	return std::wstring(folder) + L"\\ESWebView\\" + name;
 }
 
 // Settings are stored in lines of fields that EuroScope separates with colons.
@@ -95,15 +95,17 @@ CESWebViewPlugin::CESWebViewPlugin()
 	: EuroScopePlugIn::CPlugIn(
 		EuroScopePlugIn::COMPATIBILITY_CODE,
 		"ESWebView",
-		"1.1.0",
+		"1.2.0",
 		"George Complin",
 		"Copyright (C) 2026 George Complin")
-	, m_Bookmarks(BookmarksPath())
+	, m_Bookmarks(DataPath(L"bookmarks.txt"))
+	, m_Sessions(DataPath(L"sessions.txt"))
 {
 }
 
 CESWebViewPlugin::~CESWebViewPlugin()
 {
+	SaveSession();
 	m_Removed.clear();
 	m_Windows.clear();
 	Browser::Shutdown();
@@ -117,6 +119,7 @@ bool CESWebViewPlugin::HaveWindows()
 	m_Owner = FindMainWindow();
 	if (m_Owner == NULL)
 		return false;
+	m_Values = m_Sessions.Begin(ProfileKey());
 	for (const int number : LoadNumbers())
 		m_Windows.push_back(std::make_unique<MiniWindow>(number, m_Owner, LoadSettings(number), *this));
 	RedrawAll();
@@ -159,7 +162,7 @@ void CESWebViewPlugin::NewWindow(const MiniWindow& beside, const std::wstring& a
 	WindowSettings settings;
 	settings.place = PlaceFor(source.place, taken);
 	settings.toolbar = source.toolbar;
-	settings.tabs.push_back({ address, std::wstring(), beside.Zoom() });
+	settings.tabs.push_back({ address, std::wstring(), beside.Zoom(), std::wstring() });
 	const auto made = m_Windows.insert(position, std::make_unique<MiniWindow>(number, m_Owner, settings, *this));
 	Used(**made);
 	SettingsChanged();
@@ -213,6 +216,7 @@ void CESWebViewPlugin::OnTimer(int Counter)
 	m_Removed.erase(std::remove_if(m_Removed.begin(), m_Removed.end(),
 		[](const std::unique_ptr<MiniWindow>& window) { return !window->IsBusy(); }), m_Removed.end());
 	HaveWindows();
+	SaveSession();
 
 	// Another EuroScope or a text editor may have changed them.
 	if (m_Bookmarks.Refresh())
@@ -464,6 +468,8 @@ void CESWebViewPlugin::Tell(const std::wstring& message)
 void CESWebViewPlugin::SettingsChanged()
 {
 	std::string numbers;
+	m_Values.clear();
+	m_Unsaved = true;
 	for (const auto& window : m_Windows)
 	{
 		numbers += (numbers.empty() ? "" : ",") + std::to_string(window->Number());
@@ -472,7 +478,40 @@ void CESWebViewPlugin::SettingsChanged()
 	SaveValue("Windows", "Web windows", numbers);
 }
 
+// Once a second at most, as scrolling changes them all the time.
+void CESWebViewPlugin::SaveSession()
+{
+	if (m_Unsaved)
+		m_Sessions.Save(ProfileKey(), m_Values);
+	m_Unsaved = false;
+}
+
+// Tells the settings of one profile from those of others, and from earlier ones of its own.
+std::string CESWebViewPlugin::ProfileKey()
+{
+	std::string all = ProfileValue("Windows");
+	for (const std::wstring& field : Split(FromUtf8(all), L','))
+	{
+		const int number = std::wcstol(field.c_str(), NULL, 10);
+		for (const char* name : { "Place", "Show", "Name", "Tabs" })
+			all += "\n" + ProfileValue(Variable(number, name));
+		const std::size_t tabs = std::max(1, std::min(std::atoi(ProfileValue(Variable(number, "Tabs")).c_str()), 100));
+		for (std::size_t i = 0; i < tabs; ++i)
+			for (const char* name : { "Zoom", "Page", "Title" })
+				all += "\n" + ProfileValue(Variable(number, i, name));
+	}
+	return Sessions::Key(all);
+}
+
 std::string CESWebViewPlugin::LoadValue(const std::string& variable)
+{
+	if (m_Values.empty())
+		return ProfileValue(variable);
+	const auto found = m_Values.find(variable);
+	return found == m_Values.end() ? std::string() : found->second;
+}
+
+std::string CESWebViewPlugin::ProfileValue(const std::string& variable)
 {
 	const char* value = GetDataFromSettings(variable.c_str());
 	return value == NULL ? std::string() : std::string(value);
@@ -480,8 +519,10 @@ std::string CESWebViewPlugin::LoadValue(const std::string& variable)
 
 void CESWebViewPlugin::SaveValue(const std::string& variable, const std::string& description, const std::string& value)
 {
+	m_Values[variable] = value;
+
 	// Saving marks EuroScope's settings as changed, so only do it when they are.
-	if (LoadValue(variable) != value)
+	if (ProfileValue(variable) != value)
 		SaveDataToSettings(variable.c_str(), description.c_str(), value.c_str());
 }
 
@@ -504,7 +545,10 @@ void CESWebViewPlugin::SaveSettings(int number, const WindowSettings& settings)
 		snprintf(buffer, sizeof(buffer), "%.3f", tab.zoom);
 		SaveValue(Variable(number, i, "Zoom"), which + " zoom", buffer);
 		SaveValue(Variable(number, i, "Page"), which + " page", tab.address.size() > kLongestAddress ? std::string() : Stored(tab.address));
-		SaveValue(Variable(number, i, "Title"), which + " title", Stored(tab.title.substr(0, kLongestTitle)));
+		SaveValue(Variable(number, i, "Title"), which + " title", Stored(Trim(tab.title.substr(0, kLongestTitle))));
+
+		// Not with the profile, or EuroScope would ask about saving it after every scroll.
+		m_Values[Variable(number, i, "Scroll")] = ToUtf8(tab.scroll);
 	}
 }
 
@@ -559,6 +603,10 @@ WindowSettings CESWebViewPlugin::LoadSettings(int number)
 		{
 			tab.address = address;
 			tab.title = RestoredText(LoadValue(Variable(number, i, "Title")));
+			// Before there were sessions, the zoom that fits a PDF was saved as the user's.
+			if (m_Values.empty() && Lower(address).find(L".pdf") != std::wstring::npos)
+				tab.zoom = 1.0;
+			tab.scroll = FromUtf8(LoadValue(Variable(number, i, "Scroll")));
 		}
 		settings.tabs.push_back(tab);
 	}

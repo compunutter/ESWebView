@@ -2,6 +2,7 @@
 
 #include "Bookmarks.hpp"
 #include "MiniWindow.hpp"
+#include "Sessions.hpp"
 #include "WindowCommands.hpp"
 
 #include <EuroScopePlugIn.h>
@@ -44,12 +45,18 @@ private:
 	ESWebView::WindowSettings LoadSettings(int number);
 	void SaveSettings(int number, const ESWebView::WindowSettings& settings);
 	std::vector<int> LoadNumbers();
-	std::string LoadValue(const std::string& variable);
+	std::string LoadValue(const std::string& variable);		// from the last session, or the profile
+	std::string ProfileValue(const std::string& variable);
+	std::string ProfileKey();
+	void SaveSession();
 	void SaveValue(const std::string& variable, const std::string& description, const std::string& value);
 
 	HWND m_Owner = NULL;
 	int m_Used = 0;			// number of the window used last
 	ESWebView::Bookmarks m_Bookmarks;
+	ESWebView::Sessions m_Sessions;
+	ESWebView::Sessions::Values m_Values;	// of all windows, as they were loaded or last saved
+	bool m_Unsaved = false;
 	std::vector<std::unique_ptr<ESWebView::MiniWindow>> m_Windows;	// sorted by number, never empty once made
 
 	// Removed by a click on their own menu, so they are still running when they are taken

@@ -43,6 +43,7 @@ struct TabSettings
 	std::wstring address;	// empty for the bookmarks
 	std::wstring title;		// as it was, to show until the page is opened again
 	double zoom = 1.0;
+	std::wstring scroll;	// see Browser::Scroll
 };
 
 struct WindowSettings
@@ -128,6 +129,7 @@ private:
 		std::wstring address;
 		std::wstring title;
 		double zoom = 1.0;
+		std::wstring scroll;
 		std::unique_ptr<Browser> browser;	// made when there is something to show
 	};
 

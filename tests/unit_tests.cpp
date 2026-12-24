@@ -3,6 +3,7 @@
 #include "../ESWebView/Address.hpp"
 #include "../ESWebView/Bookmarks.hpp"
 #include "../ESWebView/Layout.hpp"
+#include "../ESWebView/Sessions.hpp"
 #include "../ESWebView/Text.hpp"
 #include "../ESWebView/WindowCommands.hpp"
 
@@ -197,6 +198,43 @@ static void Tabs()
 	CHECK(strip.count == 1 && strip.first == 2);
 }
 
+static void SavedSessions()
+{
+	wchar_t folder[MAX_PATH];
+	GetTempPathW(MAX_PATH, folder);
+	const std::wstring path = std::wstring(folder) + L"eswebview-sessions-" + std::to_wstring(GetCurrentProcessId()) + L"\\sessions.txt";
+	const std::string exeter = Sessions::Key("Exeter");
+	const std::string gatwick = Sessions::Key("Gatwick");
+	CHECK(exeter != gatwick && exeter.size() == 16);
+	const Sessions::Values pages = { { "Window1Page", "https|//a.uk/?x=1" }, { "Window1Scroll", "120 900" } };
+	{
+		Sessions first(path);
+		CHECK(first.Begin(exeter).empty());
+		first.Save(Sessions::Key("Exeter, changed"), { { "Window1Page", "https|//b.uk/" } });
+		first.Save(Sessions::Key("Exeter, changed again"), pages);
+	}
+	CHECK(Sessions(path).Begin(exeter) == pages);								// nobody saved the profile
+	CHECK(Sessions(path).Begin(Sessions::Key("Exeter, changed")) == pages);		// saved halfway
+	CHECK(Sessions(path).Begin(Sessions::Key("Exeter, changed again")) == pages);	// or at the end
+	CHECK(Sessions(path).Begin(gatwick).empty());
+	{
+		// Another profile keeps its own, also while the first one runs.
+		Sessions first(path);
+		Sessions second(path);
+		first.Begin(exeter);
+		second.Begin(gatwick);
+		second.Save(gatwick, { { "Window1Page", "g" } });
+		first.Save(exeter, { { "Window1Page", "e" } });
+		CHECK(Sessions(path).Begin(gatwick)["Window1Page"] == "g");
+		CHECK(Sessions(path).Begin(exeter)["Window1Page"] == "e");
+	}
+	DeleteFileW(path.c_str());
+	CHECK(RemoveDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str()) != FALSE);	// nothing else left behind
+
+	const std::vector<Sessions::Session> read = Sessions::Parse("# note\nlost=1\nsession a b\r\nx=1=2\r\nnonsense\nsession c\n");
+	CHECK(read.size() == 2 && read[0].keys.size() == 2 && read[0].values.at("x") == "1=2" && read[1].values.empty());
+}
+
 int main()
 {
 	Addresses();
@@ -204,6 +242,7 @@ int main()
 	BookmarkFile();
 	Places();
 	Tabs();
+	SavedSessions();
 	printf("%d checks, %d failed\n", s_Checks, s_Failures);
 	return s_Failures == 0 ? 0 : 1;
 }

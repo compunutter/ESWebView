@@ -6,7 +6,7 @@ $bin = Join-Path $PSScriptRoot 'bin'
 $obj = Join-Path $bin 'obj'
 New-Item -ItemType Directory -Force $obj | Out-Null
 $source = Join-Path (Split-Path $PSScriptRoot) 'ESWebView'
-$core = 'Address', 'Apartment', 'Bookmarks', 'Browser', 'MiniWindow', 'PickerList', 'Text', 'TextField', 'WindowCommands' |
+$core = 'Address', 'Apartment', 'Bookmarks', 'Browser', 'MiniWindow', 'PickerList', 'Sessions', 'Text', 'TextField', 'WindowCommands' |
 	ForEach-Object { "`"$source\$_.cpp`"" }
 $libraries = 'user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib comdlg32.lib comctl32.lib shlwapi.lib version.lib WebView2LoaderStatic.lib'
 $setup = "call `"$vs\VC\Auxiliary\Build\vcvarsamd64_x86.bat`" >nul"

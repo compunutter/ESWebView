@@ -173,6 +173,7 @@ MiniWindow::MiniWindow(int number, HWND owner, const WindowSettings& settings, M
 		tab->address = saved.address;
 		tab->title = saved.title;
 		tab->zoom = saved.zoom;
+		tab->scroll = saved.scroll;
 		if (m_Tabs.size() < kMostTabs)
 			m_Tabs.push_back(std::move(tab));
 	}
@@ -224,10 +225,10 @@ WindowSettings MiniWindow::Settings() const
 			continue;	// not worth keeping
 		if (i <= m_Tab)
 			settings.tab = static_cast<int>(settings.tabs.size());
-		settings.tabs.push_back({ tab.address, tab.title, tab.zoom });
+		settings.tabs.push_back({ tab.address, tab.title, tab.zoom, tab.scroll });
 	}
 	if (settings.tabs.empty())
-		settings.tabs.push_back({ std::wstring(), std::wstring(), Now().zoom });
+		settings.tabs.push_back({ std::wstring(), std::wstring(), Now().zoom, std::wstring() });
 	return settings;
 }
 
@@ -358,6 +359,7 @@ void MiniWindow::StartBrowser(Tab& tab, bool visible)
 	tab.browser->SetZoom(tab.zoom);
 	tab.browser->SetBounds(BodyRect());
 	tab.browser->SetVisible(visible);
+	tab.browser->Restore(tab.scroll);
 	tab.browser->Navigate(tab.address);
 }
 
@@ -965,7 +967,7 @@ void MiniWindow::ShowMenu(POINT point)
 	const bool page = !Now().address.empty();
 	const bool several = m_Host.Windows().size() > 1;
 	const bool starred = m_Host.GetBookmarks().FindAddress(Now().address) != nullptr;
-	const int percent = static_cast<int>(std::lround(Now().zoom * 100.0));
+	const int percent = static_cast<int>(std::lround((Now().browser != nullptr ? Now().browser->ZoomNow() : Now().zoom) * 100.0));
 
 	const HMENU zoom = CreatePopupMenu();
 	bool listed = false;
@@ -1514,6 +1516,7 @@ void MiniWindow::Navigate(const std::wstring& address)
 {
 	Now().address = address;
 	Now().title.clear();
+	Now().scroll.clear();
 	const bool running = Now().browser != nullptr;
 	ShowPage(Page::Web);	// may start the browser, which then goes there by itself
 	if (running)
@@ -1549,9 +1552,10 @@ void MiniWindow::Reload()
 
 void MiniWindow::SetZoom(double zoom)
 {
-	Now().zoom = zoom;
 	if (Now().browser != nullptr)
-		Now().browser->SetZoom(zoom);
+		Now().browser->SetZoom(zoom);	// which reports it back, unless it is for a PDF
+	else
+		Now().zoom = zoom;
 	Changed();
 }
 
@@ -1625,12 +1629,13 @@ void MiniWindow::PageChanged(Tab& tab)
 	const std::wstring title = Trim(tab.browser->Title());
 	const double zoom = tab.browser->Zoom();
 	const bool named = !title.empty() && title != L"about:blank" && title != tab.title;
-	const bool changed = (!address.empty() && address != tab.address) || zoom != tab.zoom || named;
+	const bool changed = (!address.empty() && address != tab.address) || zoom != tab.zoom || named || tab.browser->Scroll() != tab.scroll;
 	if (!address.empty())
 		tab.address = address;
 	if (named)
 		tab.title = title;
 	tab.zoom = zoom;
+	tab.scroll = tab.browser->Scroll();
 	if (&tab == &Now())
 		ShowAddress();
 	Redraw();

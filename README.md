@@ -14,7 +14,7 @@ The window starts with your bookmarks. Choose one, or type an address or words t
 | Drag an edge or corner | Resize |
 | Double click the title bar, or the arrow button | Collapse to the title bar, and back |
 | Mouse wheel | Scroll |
-| Ctrl + mouse wheel | Zoom. Each tab keeps its zoom |
+| Ctrl + mouse wheel | Zoom. Each tab keeps its zoom, and a PDF its own |
 | Star, or Ctrl + D | Bookmark the page, or edit its bookmark |
 | Ctrl + L | Go to the address bar |
 | Shift + click a link | Open it in another mini window |
@@ -85,11 +85,16 @@ Bookmarks are shared by all profiles and saved at once, in `%APPDATA%\ESWebView\
 | `.webview 2 name Charts` | Give window 2 a name for its title bar. Without a name, take it away |
 | `.webview 2 remove` | Remove window 2 |
 
-The place, size and tabs of every window are kept with the profile's plug-in settings. EuroScope asks to save those when it closes.
+### What is remembered
+
+Every window comes back as you left it: its place and size, its tabs, and how far each page or PDF was scrolled and zoomed. Each profile has its own windows.
+
+This is saved all the time in `%APPDATA%\ESWebView\sessions.txt`, so it does not matter what you answer when EuroScope asks to save its settings. The windows and tabs, though not the scrolling, are kept with the profile's plug-in settings as well, and go along when you copy a profile to another computer.
 
 ## Good to know
 
 - Pages run in Edge processes outside EuroScope. A page that is out of sight, in a hidden or collapsed window or behind another tab, is put to sleep. After a restart, tabs load when you first go to them.
+- A page that asks for a sign-in again, or is made of parts that load as you scroll, may not come back at the same place.
 - Sign-ins and cookies are kept in `%LOCALAPPDATA%\ESWebView`, apart from your normal browser.
 - Sites that sign in through a pop-up window may not work.
 - After you unload the plugin, EuroScope keeps the DLL file in use until it is closed.
@@ -113,5 +118,5 @@ Open [ESWebView.sln](ESWebView.sln), choose **Release** and **Win32**, and build
 
 | Program | Purpose |
 |---|---|
-| `unit_tests` | Checks addresses, bookmarks, commands, window placement and tab sizes |
+| `unit_tests` | Checks addresses, bookmarks, commands, window placement, tab sizes and saved sessions |
 | `browser_test [--mta] [folder for pictures]` | Runs real windows over a stand-in for EuroScope, using the mouse and keyboard for about a minute. `--mta` does it in the COM mode that some other plugins put EuroScope in, so run it both ways |

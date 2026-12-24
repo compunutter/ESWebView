@@ -34,6 +34,35 @@ Apartment& Thread()
 
 const wchar_t kHostClass[] = L"ESWebViewPage";
 
+// How often a page is asked how far it is scrolled, and how long one that is to be scrolled
+// may take to become long enough for it.
+const UINT kBeat = 250;
+const int kBeatsBetween = 4;
+const int kBeatsToRestore = 60;
+
+// Finds what scrolls: the page itself, or on sites that are made like a program the largest
+// part of it that does. Answers with the position, the whole height and the visible height.
+// The page around a PDF only says that it is one.
+std::wstring ScrollScript(const std::wstring& action)
+{
+	return L"(()=>{if(document.querySelector('body>embed[type=\"application/pdf\"]'))return 'pdf';"
+		L"const page=document.scrollingElement||document.documentElement;let part=page;"
+		L"if(page.scrollHeight<=page.clientHeight+1){let most=innerWidth*innerHeight/4;"
+		L"for(const e of document.querySelectorAll('body *')){const size=e.clientWidth*e.clientHeight;"
+		L"if(size>most&&e.scrollHeight>e.clientHeight+1&&/auto|scroll/.test(getComputedStyle(e).overflowY)){most=size;part=e;}}}"
+		+ action + L"return [part.scrollTop,part.scrollHeight,part.clientHeight].map(Math.round).join(' ');})()";
+}
+
+// A string in JSON that is known to hold nothing special.
+std::wstring JsonText(const std::wstring& json, const std::wstring& name)
+{
+	const std::wstring start = L"\"" + name + L"\":\"";
+	const std::size_t from = json.find(start);
+	if (from == std::wstring::npos)
+		return std::wstring();
+	return json.substr(from + start.size(), json.find(L'"', from + start.size()) - from - start.size());
+}
+
 typedef std::function<void(HRESULT, ICoreWebView2Environment*)> EnvironmentReady;
 
 // One environment, which is one set of browser processes, serves all windows. A plain pointer,
@@ -41,6 +70,18 @@ typedef std::function<void(HRESULT, ICoreWebView2Environment*)> EnvironmentReady
 ICoreWebView2Environment* s_Environment = NULL;
 bool s_Asked = false;
 std::vector<EnvironmentReady> s_Waiting;
+
+// Finds the target of this type inside another one, in the list from the developer tools.
+// Quotes in a title are escaped there, so none of these can be part of one.
+std::wstring TargetIn(const std::wstring& list, const std::wstring& parent, const std::wstring& type)
+{
+	const std::wstring id = L"\"targetId\":\"";
+	std::size_t start = 0;
+	for (std::size_t at = 0; (at = list.find(id, at)) != std::wstring::npos; start = at += id.size())
+		if (JsonText(list.substr(start, at - start), L"parentId") == parent && JsonText(list.substr(at), L"type") == type)
+			return JsonText(list.substr(at), L"targetId");
+	return std::wstring();
+}
 
 std::wstring DataFolder()
 {
@@ -147,6 +188,8 @@ struct PageState
 	bool forward = false;
 	bool loading = false;
 	double zoom = 1.0;
+	double zoomNow = 1.0;
+	std::wstring scroll;
 };
 
 } // namespace
@@ -217,6 +260,25 @@ struct Browser::State : std::enable_shared_from_this<Browser::State>
 	bool focus = false;				// wanted before there was a page to give it to
 	std::wstring pending;			// asked for and not there yet
 
+	// The viewer of PDFs fits them to the window and reports that as if the user had zoomed.
+	// So what a page is has to be known before a zoom means anything.
+	enum class Kind { Unknown, Web, Pdf } kind = Kind::Unknown;
+	bool fitted = false;			// the viewer has done that, sooner or later after loading
+	double zoomPdf = 0.0;			// chosen by the user, or 0 to fit the window
+	ULONGLONG resized = 0;			// when the size last changed, which fits a PDF again
+
+	// Where the page is scrolled to, as "position height", and for a PDF that was zoomed by
+	// hand the zoom in thousandths. While restoring it is where the page is to go.
+	std::wstring scroll;
+	int restoring = 0;				// beats left to do it in
+	int height = 0;					// of the page at the last beat
+	int beats = 0;
+	bool asked = false;				// the next page is one that the window asked for
+	bool asking = false;
+	unsigned visit = 0;				// counts pages, so that late answers are not taken for the next one
+	std::wstring viewer;			// the developer tools' session with the PDF viewer, if there is one
+	bool attached = false;			// or about to be
+
 	// A server may offer a PDF for saving rather than reading. It is fetched to a file and
 	// shown from there, but still goes by the address it came from.
 	ComPtr<ICoreWebView2DownloadOperation> fetching;
@@ -236,6 +298,11 @@ struct Browser::State : std::enable_shared_from_this<Browser::State>
 	void Changed() { if (events != NULL) events->PageChanged(); }
 	void ApplyVisible();
 	void Focus();
+	void Beat();
+	void Ask(const std::wstring& script, bool inViewer);
+	void Answered(const std::wstring& answer);
+	void Attach(bool attach);
+	void Call(const wchar_t* method, const std::wstring& parameters, std::function<void(const std::wstring&)> answer);
 	bool IsDocument(const std::wstring& address) const { return !document.empty() && address.find(document) != std::wstring::npos; }
 	std::wstring Source() const { return Read(view.Get(), &ICoreWebView2::get_Source); }
 	void Download(ICoreWebView2DownloadStartingEventArgs* args);
@@ -270,6 +337,10 @@ PageState Browser::State::Page() const
 	page.forward = view != nullptr && SUCCEEDED(view->get_CanGoForward(&can)) && can;
 	page.loading = loading || fetching != nullptr || (view == nullptr && !pending.empty());
 	page.zoom = zoom;
+	page.scroll = scroll;
+	page.zoomNow = zoom;
+	if (kind == Kind::Pdf && controller != nullptr)
+		controller->get_ZoomFactor(&page.zoomNow);
 	return page;
 }
 
@@ -279,9 +350,11 @@ void Browser::State::Navigate(const std::wstring& address)
 	pending = address;
 	if (view != nullptr)
 	{
+		restoring = 0;
 		if (fetching != nullptr)
 			fetching->Cancel();
 		fetching.Reset();
+		asked = true;
 		view->Navigate(address.c_str());
 	}
 	else if (first)
@@ -303,6 +376,7 @@ void Browser::State::Stop()
 void Browser::State::SetBounds(const RECT& wanted)
 {
 	bounds = wanted;
+	resized = GetTickCount64();
 	const int width = bounds.right - bounds.left;
 	const int height = bounds.bottom - bounds.top;
 	if (host != NULL)
@@ -319,6 +393,11 @@ LRESULT CALLBACK Browser::State::HostProcedure(HWND window, UINT message, WPARAM
 	if (message == WM_SETFOCUS && state != nullptr && state->visible)
 	{
 		state->Focus();
+		return 0;
+	}
+	if (message == WM_TIMER && state != nullptr)
+	{
+		state->Beat();
 		return 0;
 	}
 	return DefWindowProcW(window, message, wParam, lParam);
@@ -409,8 +488,12 @@ void Browser::State::Created(HRESULT result, ICoreWebView2Controller* made)
 	SetBounds(bounds);
 	ApplyVisible();
 	if (!pending.empty())
+	{
+		asked = true;
 		view->Navigate(pending.c_str());
+	}
 	Changed();
+	SetTimer(host, 1, kBeat, NULL);
 
 	// The user may have gone elsewhere while it was starting.
 	if (focus && GetForegroundWindow() == GetAncestor(parent, GA_ROOT))
@@ -433,6 +516,24 @@ void Browser::State::Listen()
 	view->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
 		[self](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT
 		{
+			// What the window asked for counts as asked for by the user as well.
+			BOOL clicked = FALSE;
+			BOOL redirected = FALSE;
+			args->get_IsUserInitiated(&clicked);
+			args->get_IsRedirected(&redirected);
+			if (clicked && !redirected && !self->asked)
+				self->restoring = 0;
+			self->asked = false;
+			if (self->restoring == 0)
+				self->scroll.clear();
+			++self->visit;
+			self->kind = Kind::Unknown;
+			self->zoomPdf = 0.0;
+			self->fitted = false;
+			self->beats = -1;	// so the first question comes soon
+			self->asking = false;
+			self->height = 0;
+			self->Attach(false);
 			self->loading = true;
 			self->pending = Read(args, &ICoreWebView2NavigationStartingEventArgs::get_Uri);
 			self->Changed();
@@ -503,11 +604,20 @@ void Browser::State::Listen()
 		[self](ICoreWebView2Controller* sender, IUnknown*) -> HRESULT
 		{
 			double now = 1.0;
-			if (FAILED(sender->get_ZoomFactor(&now)) || std::fabs(now - self->zoom) < 0.001)
+			if (FAILED(sender->get_ZoomFactor(&now))
+				|| std::fabs(now - (self->kind == Kind::Pdf ? self->zoomPdf : self->zoom)) < 0.001)
 				return S_OK;
-			if (!self->loading)
+			if (self->kind == Kind::Pdf)
+				self->zoomPdf = !self->fitted || GetTickCount64() - self->resized < 1500 ? 0.0 : now;
+			else if (self->kind == Kind::Web && !self->loading)
 				self->zoom = now;
-			sender->put_ZoomFactor(self->zoom);
+			else if (self->loading)
+			{
+				sender->put_ZoomFactor(self->zoom);
+				self->Changed();
+				return S_OK;
+			}
+			self->fitted = true;
 			self->Changed();
 			return S_OK;
 		}).Get(), &token);
@@ -568,10 +678,174 @@ void Browser::State::ApplyVisible()
 		controller->NotifyParentWindowPositionChanged();	// not told while it was out of sight
 	if (visible || fetching != nullptr || loading || !pending.empty())
 		return;
+	Attach(false);	// it would keep the page awake
 	ComPtr<ICoreWebView2_3> sleeper;
 	if (SUCCEEDED(view.As(&sleeper)))
 		sleeper->TrySuspend(Callback<ICoreWebView2TrySuspendCompletedHandler>(
 			[](HRESULT, BOOL) -> HRESULT { return S_OK; }).Get());
+}
+
+// ---- scrolling -------------------------------------------------------------------------
+
+void Browser::State::Beat()
+{
+	++beats;
+	if (view == nullptr || !visible || loading || asking || fetching != nullptr || (restoring == 0 && beats % kBeatsBetween != 0))
+		return;
+	if (restoring > 0)
+		--restoring;
+	Ask(ScrollScript(L""), !viewer.empty());
+}
+
+void Browser::State::Ask(const std::wstring& script, bool inViewer)
+{
+	const std::shared_ptr<State> self = shared_from_this();
+	const unsigned page = visit;
+	const auto answer = [self, page](const std::wstring& text)
+	{
+		if (page != self->visit || self->events == NULL)
+			return;
+		self->asking = false;
+		self->Answered(text);
+	};
+	asking = true;
+	ComPtr<ICoreWebView2_11> tools;
+	HRESULT result = E_FAIL;
+	if (!inViewer)
+		result = view->ExecuteScript(script.c_str(), Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+			[answer](HRESULT outcome, LPCWSTR json) -> HRESULT
+			{
+				const std::wstring text = SUCCEEDED(outcome) && json != NULL ? json : L"";
+				answer(text.size() > 2 && text[0] == L'"' ? text.substr(1, text.size() - 2) : std::wstring());
+				return S_OK;
+			}).Get());
+	else if (SUCCEEDED(view.As(&tools)))
+	{
+		std::wstring quoted;
+		for (const wchar_t character : script)
+			quoted += character == L'"' || character == L'\\' ? std::wstring(L"\\") + character : std::wstring(1, character);
+		result = tools->CallDevToolsProtocolMethodForSession(viewer.c_str(), L"Runtime.evaluate", (L"{\"expression\":\"" + quoted + L"\"}").c_str(),
+			Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+				[answer](HRESULT outcome, LPCWSTR json) -> HRESULT
+				{
+					answer(SUCCEEDED(outcome) && json != NULL ? JsonText(json, L"value") : std::wstring());
+					return S_OK;
+				}).Get());
+	}
+	if (FAILED(result))
+		asking = false;
+}
+
+void Browser::State::Answered(const std::wstring& answer)
+{
+	if (answer == L"pdf")
+	{
+		kind = Kind::Pdf;
+		Attach(true);	// and ask the viewer from the next beat on
+		return;
+	}
+	int position = 0;
+	int now = 0;
+	int seen = 0;
+	if (swscanf_s(answer.c_str(), L"%d %d %d", &position, &now, &seen) != 3)
+	{
+		if (!viewer.empty())
+			Attach(false);	// it has gone, so look for it again
+		return;
+	}
+	if (kind == Kind::Unknown)
+	{
+		kind = Kind::Web;
+		controller->put_ZoomFactor(zoom);
+	}
+	if (restoring > 0)
+	{
+		// Not before the page has stopped growing, nor while it is far from as long as it
+		// was, unless that is how it stays.
+		int wanted = 0;
+		int before = 0;
+		int thousandths = 0;
+		const bool settled = now == height;
+		height = now;
+		const int parts = swscanf_s(scroll.c_str(), L"%d %d %d", &wanted, &before, &thousandths);
+		if (parts < 2 || before <= 0)
+			restoring = 0;
+		else if (kind == Kind::Pdf && settled && now > 0 && thousandths >= 250 && thousandths <= 5000 && zoomPdf == 0.0)
+		{
+			zoomPdf = thousandths / 1000.0;
+			controller->put_ZoomFactor(zoomPdf);
+			height = 0;		// wait for the new size
+		}
+		else if (settled && now > seen && (now > before / 2 || restoring < kBeatsToRestore / 2))
+		{
+			// A page of another width or zoom is longer or shorter.
+			const long long target = static_cast<long long>(wanted) * now / before;
+			restoring = 0;
+			Ask(ScrollScript(L"part.scrollTo({top:" + std::to_wstring(target) + L",behavior:'instant'});"), !viewer.empty());
+		}
+		return;
+	}
+	std::wstring found = std::to_wstring(position) + L" " + std::to_wstring(now);
+	if (kind == Kind::Pdf && zoomPdf > 0.0)
+		found += L" " + std::to_wstring(std::lround(zoomPdf * 1000.0));
+	if (found == scroll)
+		return;
+	scroll = found;
+	Changed();
+}
+
+// Edge shows a PDF in a viewer inside the page, out of reach of the page's scripts. The
+// developer tools can reach it: the page holds the viewer, and that a frame with the PDF.
+void Browser::State::Attach(bool attach)
+{
+	if (attach == attached || view == nullptr)
+		return;
+	attached = attach;
+	if (!attach)
+	{
+		if (!viewer.empty())
+			Call(L"Target.detachFromTarget", L"{\"sessionId\":\"" + viewer + L"\"}", nullptr);
+		viewer.clear();
+		return;
+	}
+
+	State* const state = this;	// kept alive by Call
+	const auto missing = [state] { state->attached = false; };	// not there yet, so the next beat tries again
+	Call(L"Target.getTargetInfo", L"{}", [state, missing](const std::wstring& own)
+	{
+		const std::wstring page = JsonText(own, L"targetId");
+		state->Call(L"Target.getTargets", L"{\"filter\":[{}]}", [state, missing, page](const std::wstring& list)
+		{
+			const std::wstring outer = page.empty() ? page : TargetIn(list, page, L"webview");
+			const std::wstring inner = outer.empty() ? outer : TargetIn(list, outer, L"iframe");
+			if (inner.empty())
+			{
+				missing();
+				return;
+			}
+			state->Call(L"Target.attachToTarget", L"{\"flatten\":true,\"targetId\":\"" + inner + L"\"}", [state, missing](const std::wstring& session)
+			{
+				state->viewer = JsonText(session, L"sessionId");
+				if (state->viewer.empty())
+					missing();
+			});
+		});
+	});
+}
+
+// Asks the developer tools something. The answer is dropped when the page is gone by then, or
+// the viewer is no longer wanted.
+void Browser::State::Call(const wchar_t* method, const std::wstring& parameters, std::function<void(const std::wstring&)> answer)
+{
+	const std::shared_ptr<State> self = shared_from_this();
+	const unsigned page = visit;
+	view->CallDevToolsProtocolMethod(method, parameters.c_str(), Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+		[self, page, answer](HRESULT result, LPCWSTR json) -> HRESULT
+		{
+			if (answer && self->events != NULL && page == self->visit && self->attached)
+				answer(SUCCEEDED(result) && json != NULL ? json : L"");
+			return S_OK;
+		}).Get());
 }
 
 // ---- PDFs that come as downloads -------------------------------------------------------
@@ -637,7 +911,10 @@ void Browser::State::Fetched(const std::wstring& path, const std::wstring& sourc
 	document = PathFindFileNameW(folder.c_str());
 	documentSource = source;
 	if (view != nullptr)
+	{
+		asked = true;
 		view->Navigate(ToAddress(path).c_str());
+	}
 }
 
 // ---- menu and keys ---------------------------------------------------------------------
@@ -775,6 +1052,16 @@ void Browser::Navigate(const std::wstring& address)
 	Ask([address](State& state) { state.Navigate(address); });
 }
 
+void Browser::Restore(const std::wstring& scroll)
+{
+	m_Front->page.scroll = scroll;
+	Ask([scroll](State& state)
+	{
+		state.scroll = scroll;
+		state.restoring = scroll.empty() ? 0 : kBeatsToRestore;
+	});
+}
+
 void Browser::Back()
 {
 	Ask([](State& state) { if (state.view != nullptr) state.view->GoBack(); });
@@ -787,7 +1074,14 @@ void Browser::Forward()
 
 void Browser::Reload()
 {
-	Ask([](State& state) { if (state.view != nullptr) state.view->Reload(); });
+	Ask([](State& state)
+	{
+		if (state.view == nullptr)
+			return;
+		state.restoring = state.scroll.empty() ? 0 : kBeatsToRestore;
+		state.asked = true;
+		state.view->Reload();
+	});
 }
 
 void Browser::Stop()
@@ -800,7 +1094,10 @@ void Browser::SetZoom(double zoom)
 	m_Front->page.zoom = zoom;
 	Ask([zoom](State& state)
 	{
-		state.zoom = zoom;
+		if (state.kind == State::Kind::Pdf)
+			state.zoomPdf = zoom;
+		else
+			state.zoom = zoom;
 		if (state.controller != nullptr)
 			state.controller->put_ZoomFactor(zoom);
 	});
@@ -843,5 +1140,7 @@ bool Browser::CanGoBack() const { return m_Front->page.back; }
 bool Browser::CanGoForward() const { return m_Front->page.forward; }
 bool Browser::IsLoading() const { return m_Front->page.loading; }
 double Browser::Zoom() const { return m_Front->page.zoom; }
+double Browser::ZoomNow() const { return m_Front->page.zoomNow; }
+std::wstring Browser::Scroll() const { return m_Front->page.scroll; }
 
 } // namespace ESWebView
