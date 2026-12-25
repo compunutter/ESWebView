@@ -4,6 +4,8 @@ EuroScope plugin that puts a small web browser in a window inside the main one, 
 
 It looks and works like ESMiniView: each window can be moved, resized, collapsed and hidden, and there can be several. Each window can have tabs.
 
+![A window with two tabs, showing page 16 of a PDF](images/pdf.png)
+
 ## Using a window
 
 The window starts with your bookmarks. Choose one, or type an address or words to search for in the address bar. The menu button at the top left goes to the bookmarks and back to the page.
@@ -21,6 +23,8 @@ The window starts with your bookmarks. Choose one, or type an address or words t
 | Close button | Hide the window. It keeps its page and place |
 | Right click the title bar | Menu with these and more: zoom, address bar on or off, open in your normal browser, more windows |
 | Right click a page or link | Edge's own menu, with bookmarking on top |
+
+![The VATSIM UK documentation site in a window](images/web-page.png)
 
 ### Tabs
 
@@ -49,7 +53,13 @@ PDFs open in Edge's viewer, with zoom, search, rotation and page fitting. A PDF 
 
 A bookmark can have a dot command, which opens it from EuroScope's command line. `.vukdocs` for the VATSIM UK docs is there from the start.
 
-To make one, press the star on any page and fill in **Command**. Right click a bookmark in the list to change it, move it or remove it. It can all be typed as well:
+![The list of bookmarks, with the command of each](images/bookmarks.png)
+
+To make one, press the star on any page and fill in **Command**. Right click a bookmark in the list to change it, move it or remove it.
+
+![Making a bookmark with the command .exeter](images/new-bookmark.png)
+
+It can all be typed as well:
 
 | Command | Effect |
 |---|---|
