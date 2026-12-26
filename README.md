@@ -112,9 +112,13 @@ This is saved all the time in `%APPDATA%\ESWebView\sessions.txt`, so it does not
 
 ## Install
 
-Build **Release | Win32**, or use `bin\Win32\Release\ESWebView.dll` if it is there. In EuroScope: Other SET → Plug-ins → Load, and select the DLL. There are no display types to allow.
+Download `ESWebView.dll` from the [latest release](https://github.com/compunutter/ESWebView/releases/latest), or [build it](#build). Keep it in a folder where it can stay. In EuroScope: Other SET → Plug-ins → Load, and select the DLL. There are no display types to allow.
 
 It needs the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and usually present on Windows 10. If it is missing, the window says so and links to it.
+
+If EuroScope will not load the plugin, right click the DLL, choose Properties and tick **Unblock** if it is there. If that does not help, install the [Visual C++ runtime for x86](https://aka.ms/vs/17/release/vc_redist.x86.exe).
+
+To update, close EuroScope and replace the DLL.
 
 ## Build
 
