@@ -7,7 +7,7 @@ namespace ESWebView
 
 struct WindowCommand
 {
-	enum class Action { Unknown, Toggle, Show, Hide, Reset, Reload, New, Tab, List, Name, Remove, Zoom, Open, Bookmarks, Bookmark, Unbookmark, Profile };
+	enum class Action { Unknown, Toggle, Show, Hide, Reset, Reload, New, Tab, List, Name, Remove, Zoom, Open, Bookmarks, Bookmark, Unbookmark, Profile, Update };
 
 	Action action = Action::Unknown;
 	int number = 0;			// the window it is for, or 0 for all of them or the one used last

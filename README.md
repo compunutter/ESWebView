@@ -96,6 +96,8 @@ Bookmarks are shared by all profiles and saved at once, in `ESWebViewData\bookma
 | `.webview 2 remove` | Remove window 2 |
 | `.webview profile` | Tell which file this profile uses, and which others there are |
 | `.webview profile South` | Go over to the windows kept as `South`, or give that name to the open ones if there are none |
+| `.webview update` | Look for a new version, and open its page in your normal browser if there is one |
+| `.webview update off` / `.webview update on` | Whether to look when EuroScope starts |
 
 ## What is remembered, and where
 
@@ -137,6 +139,12 @@ If EuroScope will not load the plugin, right click the DLL, choose Properties an
 
 To update, close EuroScope and replace the DLL. Leave the `ESWebViewData` folder next to it.
 
+### New versions
+
+When EuroScope starts, the plugin asks GitHub in the background which version is the latest, and says so in the `ESWebView` chat tab if there is a newer one. It downloads and replaces nothing by itself, and sends nothing about you or your EuroScope. If GitHub cannot be reached, it says nothing.
+
+`.webview update off` stops that. It puts a file `no-update-check.txt` in `ESWebViewData`, so whoever makes a pack can turn it off for everyone who gets it.
+
 ## Build
 
 Requires Visual Studio 2022 or 2026 with the C++ desktop workload. The EuroScope and WebView2 SDK files are in [ESWebView/sdk](ESWebView/sdk).
@@ -149,5 +157,5 @@ Open [ESWebView.sln](ESWebView.sln), choose **Release** and **Win32**, and build
 
 | Program | Purpose |
 |---|---|
-| `unit_tests` | Checks addresses, bookmarks, commands, window placement, tab sizes and the files of profiles |
+| `unit_tests` | Checks addresses, bookmarks, commands, window placement, tab sizes, the files of profiles and version numbers |
 | `browser_test [--mta] [folder for pictures]` | Runs real windows over a stand-in for EuroScope, using the mouse and keyboard for about a minute. `--mta` does it in the COM mode that some other plugins put EuroScope in, so run it both ways |

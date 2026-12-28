@@ -6,6 +6,7 @@
 #include "Text.hpp"
 
 #include <objbase.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -106,13 +107,25 @@ std::string Variable(int number, std::size_t tab, const char* name)
 	return "Window" + std::to_string(number) + (tab == 0 ? "" : "Tab" + std::to_string(tab + 1)) + name;
 }
 
+// There only when the user has turned the check off, so whoever makes a pack can do it for
+// everyone who gets it.
+std::wstring NoUpdatesPath(const std::wstring& folder)
+{
+	return folder + L"\\no-update-check.txt";
+}
+
+bool ChecksForUpdates(const std::wstring& folder)
+{
+	return !FileExists(NoUpdatesPath(folder));
+}
+
 } // namespace
 
 CESWebViewPlugin::CESWebViewPlugin()
 	: EuroScopePlugIn::CPlugIn(
 		EuroScopePlugIn::COMPATIBILITY_CODE,
 		"ESWebView",
-		"1.3.0",
+		kVersion,
 		"George Complin",
 		"Copyright (C) 2026 George Complin")
 	, m_Folder(DataFolder())
@@ -139,6 +152,8 @@ bool CESWebViewPlugin::HaveWindows()
 	if (m_Owner == NULL)
 		return false;
 	BeginProfile();
+	if (ChecksForUpdates(m_Folder))
+		m_Update.Start();
 	return true;
 }
 
@@ -235,6 +250,7 @@ void CESWebViewPlugin::OnTimer(int Counter)
 	{
 		FollowProfile();
 		SaveProfile(false);
+		TellUpdate();
 	}
 
 	// Another EuroScope or a text editor may have changed them.
@@ -267,7 +283,7 @@ bool CESWebViewPlugin::OnCompileCommand(const char* sCommandLine)
 		RunBookmark(bookmark, line);
 	else if (command.action == WindowCommand::Action::Unknown)
 		Tell(L"Usage: .webview, or with on, off, reset, reload, zoom 80, open docs.vatsim.uk, tab docs.vatsim.uk, tab 2, bookmark .vukdocs, unbookmark .vukdocs, "
-			L"bookmarks, new, list, profile South. For one window .webview 2, or with name Charts, remove, or any of these but the last five");
+			L"bookmarks, new, list, profile South, update. For one window .webview 2, or with name Charts, remove, or any of these but the last six");
 	else if (command.number == 0)
 		Run(command);
 	else if (MiniWindow* window = Find(command.number))
@@ -339,6 +355,9 @@ void CESWebViewPlugin::Run(const WindowCommand& command)
 		break;
 	case Action::Profile:
 		UseProfile(command.text);
+		break;
+	case Action::Update:
+		RunUpdate(command.text);
 		break;
 	default:
 		break;
@@ -483,6 +502,46 @@ void CESWebViewPlugin::RemoveBookmark(const std::wstring& command)
 void CESWebViewPlugin::Tell(const std::wstring& message)
 {
 	DisplayUserMessage("ESWebView", "ESWebView", ToAnsi(message).c_str(), true, true, false, false, false);
+}
+
+// ---- updates ---------------------------------------------------------------------------
+
+void CESWebViewPlugin::RunUpdate(const std::wstring& text)
+{
+	if (text.empty())
+	{
+		m_Asked = true;
+		m_Update.Start();
+		return;
+	}
+	const std::wstring path = NoUpdatesPath(m_Folder);
+	const bool on = text == L"on";
+	if (on)
+		DeleteFileW(path.c_str());
+	else
+		WriteWholeFile(path, "While this file is here, ESWebView does not look for a new version when EuroScope starts.\r\n");
+	if (ChecksForUpdates(m_Folder) != on)
+		Tell(L"This could not be saved in " + m_Folder);
+	else
+		Tell(on ? L"ESWebView looks for a new version when EuroScope starts" : L"ESWebView no longer looks for a new version. To do it by hand: .webview update");
+}
+
+void CESWebViewPlugin::TellUpdate()
+{
+	std::string version;
+	if (!m_Update.Finished(version))
+		return;
+	const bool asked = m_Asked;
+	m_Asked = false;
+	if (UpdateCheck::IsNewer(version, kVersion))
+	{
+		Tell(L"ESWebView " + FromUtf8(version) + L" is available. You have " + FromUtf8(kVersion)
+			+ (asked ? L". Its page opens in your browser: " : L". Type .webview update to open its page: ") + kReleases);
+		if (asked)
+			ShellExecuteW(m_Owner, L"open", kReleases, NULL, NULL, SW_SHOWNORMAL);
+	}
+	else if (asked)
+		Tell(version.empty() ? L"GitHub could not be reached to look for a new version" : L"ESWebView " + FromUtf8(kVersion) + L" is the latest version");
 }
 
 // ---- settings --------------------------------------------------------------------------

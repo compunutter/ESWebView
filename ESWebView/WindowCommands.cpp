@@ -62,6 +62,7 @@ bool ParseCommand(const std::wstring& line, WindowCommand& command)
 		{ L"bookmark", Action::Bookmark, true, true, Must },
 		{ L"unbookmark", Action::Unbookmark, true, false, Must },
 		{ L"profile", Action::Profile, true, false, May },
+		{ L"update", Action::Update, true, false, May },
 	};
 	word = Lower(word);
 	for (const Entry& entry : entries)
@@ -76,6 +77,12 @@ bool ParseCommand(const std::wstring& line, WindowCommand& command)
 				rest.pop_back();
 			const long percent = IsNumber(rest) ? std::wcstol(rest.c_str(), NULL, 10) : 0;
 			if (percent < 25 || percent > 500)
+				return true;
+		}
+		if (entry.action == Action::Update && !rest.empty())
+		{
+			rest = Lower(rest);
+			if (rest != L"on" && rest != L"off")
 				return true;
 		}
 		command.text = rest;

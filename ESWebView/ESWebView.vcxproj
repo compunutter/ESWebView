@@ -110,6 +110,7 @@
     <ClCompile Include="Plugin.cpp" />
     <ClCompile Include="Files.cpp" />
     <ClCompile Include="Profiles.cpp" />
+    <ClCompile Include="Updates.cpp" />
     <ClCompile Include="Text.cpp" />
     <ClCompile Include="TextField.cpp" />
     <ClCompile Include="WindowCommands.cpp" />
@@ -125,6 +126,7 @@
     <ClInclude Include="Plugin.hpp" />
     <ClInclude Include="Files.hpp" />
     <ClInclude Include="Profiles.hpp" />
+    <ClInclude Include="Updates.hpp" />
     <ClInclude Include="Text.hpp" />
     <ClInclude Include="TextField.hpp" />
     <ClInclude Include="Theme.hpp" />

@@ -3,6 +3,7 @@
 #include "Bookmarks.hpp"
 #include "MiniWindow.hpp"
 #include "Profiles.hpp"
+#include "Updates.hpp"
 #include "WindowCommands.hpp"
 
 #include <EuroScopePlugIn.h>
@@ -59,6 +60,9 @@ private:
 	bool NameProfile();
 	void UseProfile(const std::wstring& text);
 
+	void RunUpdate(const std::wstring& text);
+	void TellUpdate();
+
 	HWND m_Owner = NULL;
 	int m_Used = 0;			// number of the window used last
 	const std::wstring m_Folder;	// for the bookmarks and the files of the profiles
@@ -76,6 +80,9 @@ private:
 	bool m_Old = false;				// from the settings of version 1.2 and before
 	bool m_Unsaved = false;
 	ULONGLONG m_SavedAt = 0;
+	ESWebView::UpdateCheck m_Update;
+	bool m_Asked = false;			// the user wants to know, whatever the answer is
+
 	std::vector<std::unique_ptr<ESWebView::MiniWindow>> m_Windows;	// sorted by number, never empty once made
 
 	// Removed by a click on their own menu, so they are still running when they are taken

@@ -6,6 +6,7 @@
 #include "../ESWebView/Files.hpp"
 #include "../ESWebView/Profiles.hpp"
 #include "../ESWebView/Text.hpp"
+#include "../ESWebView/Updates.hpp"
 #include "../ESWebView/WindowCommands.hpp"
 
 #include <cstdio>
@@ -299,6 +300,21 @@ static void OpenedFiles()
 	CHECK(RegDeleteTreeW(HKEY_CURRENT_USER, name.c_str()) == ERROR_SUCCESS);
 }
 
+static void Updates()
+{
+	CHECK(UpdateCheck::VersionIn("https://github.com/compunutter/ESWebView/releases/tag/v1.10.2") == "1.10.2");
+	for (const char* wrong : { "", "https://github.com/login", "https://github.com/x/releases/tag/v", "/releases/tag/v1.4", "/releases/tag/v1.4.0-beta", "/releases/tag/v1.4.0/x" })
+		CHECK(UpdateCheck::VersionIn(wrong).empty());
+	CHECK(UpdateCheck::IsNewer("1.10.0", "1.9.9") && UpdateCheck::IsNewer("2.0.0", "1.9.9") && UpdateCheck::IsNewer("1.4.1", "1.4.0"));
+	CHECK(!UpdateCheck::IsNewer("1.4.0", "1.4.0") && !UpdateCheck::IsNewer("1.3.9", "1.4.0") && !UpdateCheck::IsNewer("", "1.4.0"));
+	CHECK(!UpdateCheck::IsNewer(kVersion, kVersion) && UpdateCheck::IsNewer(kVersion, "1.3.0"));
+
+	WindowCommand command;
+	CHECK(ParseCommand(L".webview update", command) && command.action == WindowCommand::Action::Update && command.text.empty());
+	CHECK(ParseCommand(L".webview update OFF", command) && command.action == WindowCommand::Action::Update && command.text == L"off");
+	CHECK(ParseCommand(L".webview update now", command) && command.action == WindowCommand::Action::Unknown);
+}
+
 int main()
 {
 	Addresses();
@@ -308,6 +324,7 @@ int main()
 	Tabs();
 	SavedProfiles();
 	OpenedFiles();
+	Updates();
 	printf("%d checks, %d failed\n", s_Checks, s_Failures);
 	return s_Failures == 0 ? 0 : 1;
 }
