@@ -2,7 +2,7 @@
 
 #include "Bookmarks.hpp"
 #include "MiniWindow.hpp"
-#include "Sessions.hpp"
+#include "Profiles.hpp"
 #include "WindowCommands.hpp"
 
 #include <EuroScopePlugIn.h>
@@ -45,18 +45,37 @@ private:
 	ESWebView::WindowSettings LoadSettings(int number);
 	void SaveSettings(int number, const ESWebView::WindowSettings& settings);
 	std::vector<int> LoadNumbers();
-	std::string LoadValue(const std::string& variable);		// from the last session, or the profile
-	std::string ProfileValue(const std::string& variable);
-	std::string ProfileKey();
-	void SaveSession();
-	void SaveValue(const std::string& variable, const std::string& description, const std::string& value);
+	std::string LoadValue(const std::string& variable);		// from the profile's file, or its old settings
+	std::string ProfileValue(const std::string& variable);	// from EuroScope's settings
+	std::string OldKey();
+
+	void BeginProfile();
+	void OpenProfile();		// loads the file of m_Profile
+	void OpenWindows();
+	void CloseWindows();
+	void FollowProfile();
+	void SetProfile(const std::wstring& name);
+	void SaveProfile(bool now);
+	bool NameProfile();
+	void UseProfile(const std::wstring& text);
 
 	HWND m_Owner = NULL;
 	int m_Used = 0;			// number of the window used last
+	const std::wstring m_Folder;	// for the bookmarks and the files of the profiles
 	ESWebView::Bookmarks m_Bookmarks;
-	ESWebView::Sessions m_Sessions;
-	ESWebView::Sessions::Values m_Values;	// of all windows, as they were loaded or last saved
+
+	ESWebView::Profiles m_Profiles;
+	std::wstring m_Profile;			// the name of its file, or empty while there is nothing to save
+	std::wstring m_Wanted;			// the name to give it, if that is known
+	std::string m_Origin;			// a key for the .prf file, if that is known
+	bool m_Kept = false;			// EuroScope has the name in its settings
+	bool m_Locked = false;			// the file is not to be written
+	bool m_Told = false;			// that it could not be
+	ESWebView::Profiles::Values m_Values;	// of all windows, as they were loaded or last changed
+	ESWebView::Profiles::Values m_Saved;
+	bool m_Old = false;				// from the settings of version 1.2 and before
 	bool m_Unsaved = false;
+	ULONGLONG m_SavedAt = 0;
 	std::vector<std::unique_ptr<ESWebView::MiniWindow>> m_Windows;	// sorted by number, never empty once made
 
 	// Removed by a click on their own menu, so they are still running when they are taken

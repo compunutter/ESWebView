@@ -61,6 +61,7 @@ bool ParseCommand(const std::wstring& line, WindowCommand& command)
 		{ L"bookmarks", Action::Bookmarks, true, false, None },
 		{ L"bookmark", Action::Bookmark, true, true, Must },
 		{ L"unbookmark", Action::Unbookmark, true, false, Must },
+		{ L"profile", Action::Profile, true, false, May },
 	};
 	word = Lower(word);
 	for (const Entry& entry : entries)

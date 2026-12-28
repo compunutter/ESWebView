@@ -3,7 +3,8 @@
 #include "../ESWebView/Address.hpp"
 #include "../ESWebView/Bookmarks.hpp"
 #include "../ESWebView/Layout.hpp"
-#include "../ESWebView/Sessions.hpp"
+#include "../ESWebView/Files.hpp"
+#include "../ESWebView/Profiles.hpp"
 #include "../ESWebView/Text.hpp"
 #include "../ESWebView/WindowCommands.hpp"
 
@@ -80,6 +81,8 @@ static void Commands()
 	CHECK(action(L".webview on now") == Action::Unknown);
 	CHECK(action(L".webview 0") == Action::Unknown);
 	CHECK(action(L".webview new") == Action::New);
+	CHECK(action(L".webview profile") == Action::Profile && action(L".webview 2 profile x") == Action::Unknown);
+	CHECK(ParseCommand(L".webview profile London South", command) && command.text == L"London South");
 	CHECK(action(L".webview 2 new") == Action::Unknown);
 	CHECK(action(L".webview name x") == Action::Unknown);
 	CHECK(action(L".webview open") == Action::Unknown);
@@ -198,41 +201,102 @@ static void Tabs()
 	CHECK(strip.count == 1 && strip.first == 2);
 }
 
-static void SavedSessions()
+static void SavedProfiles()
 {
-	wchar_t folder[MAX_PATH];
-	GetTempPathW(MAX_PATH, folder);
-	const std::wstring path = std::wstring(folder) + L"eswebview-sessions-" + std::to_wstring(GetCurrentProcessId()) + L"\\sessions.txt";
-	const std::string exeter = Sessions::Key("Exeter");
-	const std::string gatwick = Sessions::Key("Gatwick");
-	CHECK(exeter != gatwick && exeter.size() == 16);
-	const Sessions::Values pages = { { "Window1Page", "https|//a.uk/?x=1" }, { "Window1Scroll", "120 900" } };
-	{
-		Sessions first(path);
-		CHECK(first.Begin(exeter).empty());
-		first.Save(Sessions::Key("Exeter, changed"), { { "Window1Page", "https|//b.uk/" } });
-		first.Save(Sessions::Key("Exeter, changed again"), pages);
-	}
-	CHECK(Sessions(path).Begin(exeter) == pages);								// nobody saved the profile
-	CHECK(Sessions(path).Begin(Sessions::Key("Exeter, changed")) == pages);		// saved halfway
-	CHECK(Sessions(path).Begin(Sessions::Key("Exeter, changed again")) == pages);	// or at the end
-	CHECK(Sessions(path).Begin(gatwick).empty());
-	{
-		// Another profile keeps its own, also while the first one runs.
-		Sessions first(path);
-		Sessions second(path);
-		first.Begin(exeter);
-		second.Begin(gatwick);
-		second.Save(gatwick, { { "Window1Page", "g" } });
-		first.Save(exeter, { { "Window1Page", "e" } });
-		CHECK(Sessions(path).Begin(gatwick)["Window1Page"] == "g");
-		CHECK(Sessions(path).Begin(exeter)["Window1Page"] == "e");
-	}
-	DeleteFileW(path.c_str());
-	CHECK(RemoveDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str()) != FALSE);	// nothing else left behind
+	CHECK(Profiles::Clean(L" South ") == L"South");
+	CHECK(Profiles::Clean(L"London AC South.") == L"London AC South");
+	CHECK(Profiles::Clean(L"..\\..\\evil") == L"....evil");
+	CHECK(Profiles::Clean(L"C:\\a/b|c") == L"Cabc");
+	CHECK(Profiles::Clean(L"..") == L"" && Profiles::Clean(L"?*") == L"");
+	CHECK(Profiles::Clean(L"nul") == L"_nul" && Profiles::Clean(L"COM1.x") == L"_COM1.x" && Profiles::Clean(L"Compton") == L"Compton");
+	CHECK(Profiles::Clean(std::wstring(300, L'a')).size() == 60);
 
-	const std::vector<Sessions::Session> read = Sessions::Parse("# note\nlost=1\nsession a b\r\nx=1=2\r\nnonsense\nsession c\n");
-	CHECK(read.size() == 2 && read[0].keys.size() == 2 && read[0].values.at("x") == "1=2" && read[1].values.empty());
+	wchar_t temp[MAX_PATH];
+	GetTempPathW(MAX_PATH, temp);
+	const std::wstring outer = std::wstring(temp) + L"eswebview-profiles-" + std::to_wstring(GetCurrentProcessId());
+	const std::wstring folder = outer + L"\\profiles";
+	const Profiles profiles(folder);
+	Profiles::Values read;
+	const Profiles::Values pages = { { "Window1Page", "https|//a.uk/?x=1" }, { "Window1Scroll", "120 900" } };
+	CHECK(profiles.Names().empty() && profiles.Load(L"South", read) == Profiles::Result::Missing);
+	CHECK(profiles.Reserve(L"South") == L"South");
+	CHECK(profiles.Reserve(L"south") == L"south 2");	// never the file of another
+	CHECK(profiles.Load(L"South", read) == Profiles::Result::Fine && read.empty());
+	CHECK(profiles.Save(L"South", pages));
+	CHECK(profiles.Load(L"South", read) == Profiles::Result::Fine && read == pages);
+	CHECK(profiles.Load(L"south 2", read) == Profiles::Result::Fine && read.empty());
+	CHECK(profiles.Existing(L"SOUTH") == L"South" && profiles.Existing(L"West").empty());
+	CHECK(!profiles.Rename(L"south 2", L"South") && profiles.Rename(L"south 2", L"West"));
+	CHECK(profiles.Names().size() == 2);
+	{
+		// A file that is there but cannot be read is not the same as none.
+		const HANDLE held = CreateFileW(profiles.PathOf(L"South").c_str(), GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+		CHECK(profiles.Load(L"South", read) == Profiles::Result::Unreadable);
+		CHECK(!profiles.Save(L"South", {}));
+		CloseHandle(held);
+		CHECK(profiles.Load(L"South", read) == Profiles::Result::Fine && read == pages);
+	}
+	DeleteFileW(profiles.PathOf(L"South").c_str());
+	DeleteFileW(profiles.PathOf(L"West").c_str());
+	CHECK(RemoveDirectoryW(folder.c_str()) && RemoveDirectoryW(outer.c_str()));	// nothing else left behind
+
+	CHECK(Profiles::Parse("# a=b\r\nx=1=2\r\nnonsense\n=3\n") == Profiles::Values({ { "x", "1=2" } }));
+	CHECK(Profiles::Parse(Profiles::Format({ { "a", "1\n2" } })).at("a") == "12");
+	const std::string old = "# note\nsession aa bb\nx=1\ny=1\nsession cc\nx=2\nsession bb dd\nx=3\n";
+	CHECK(Profiles::FromSessions(old, "aa").at("y") == "1");
+	CHECK(Profiles::FromSessions(old, "bb") == Profiles::Values({ { "x", "3" } }));
+	CHECK(Profiles::FromSessions(old, "ee").empty());
+
+	// The programs of the tests are in a folder that can be written to.
+	const std::wstring data = DataFolder();
+	CHECK(data.size() > 14 && data.substr(data.size() - 14) == L"\\ESWebViewData" && data != OldDataFolder());
+	RemoveDirectoryW(data.c_str());
+}
+
+// With a key of its own in place of the user's registry.
+static void OpenedFiles()
+{
+	const std::wstring name = L"Software\\ESWebViewTest" + std::to_wstring(GetCurrentProcessId());
+	HKEY root = NULL;
+	CHECK(RegCreateKeyExW(HKEY_CURRENT_USER, name.c_str(), 0, NULL, 0, KEY_ALL_ACCESS, NULL, &root, NULL) == ERROR_SUCCESS);
+	RegOverridePredefKey(HKEY_CURRENT_USER, root);
+	const auto find = [] { SetEnvironmentVariableW(L"ESWebViewOpened", NULL); return FindOpenedFile().name; };
+	CHECK(find().empty());
+
+	const wchar_t settings[] = L"Software\\Csernak Gergely\\EuroScope\\Settings";
+	const wchar_t south[] = L"C:\\Pack\\London AC\\South.prf";
+	const wchar_t west[] = L"C:\\Pack\\London AC\\West.PRF";
+	RegSetKeyValueW(HKEY_CURRENT_USER, settings, L"LastProfile", REG_SZ, south, sizeof(south));
+	CHECK(find() == L"South");		// chosen since this process started
+	CHECK(FindOpenedFile().path == south);
+	RegSetKeyValueW(HKEY_CURRENT_USER, settings, L"LastProfile", REG_SZ, west, sizeof(west));
+	CHECK(FindOpenedFile().name == L"South");	// that was another EuroScope
+	CHECK(find() == L"West");
+
+	// A note from before this process, which only counts when EuroScope follows it.
+	const auto age = []
+	{
+		typedef LONG(NTAPI* SetKey)(HANDLE, int, void*, ULONG);
+		const SetKey set = reinterpret_cast<SetKey>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtSetInformationKey"));
+		HKEY key = NULL;
+		RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Csernak Gergely\\EuroScope\\Settings", 0, KEY_ALL_ACCESS, &key);
+		LARGE_INTEGER old = {};
+		old.QuadPart = 132000000000000000LL;	// in 2019
+		const LONG result = set(key, 0 /* KeyWriteTimeInformation */, &old, sizeof(old));
+		RegCloseKey(key);
+		return result == 0;
+	};
+	CHECK(age());
+	CHECK(find().empty());
+	const DWORD one = 1;
+	RegSetKeyValueW(HKEY_CURRENT_USER, settings, L"AutoLoadProfile", REG_DWORD, &one, sizeof(one));
+	CHECK(age());
+	CHECK(find() == L"West");
+
+	SetEnvironmentVariableW(L"ESWebViewOpened", NULL);
+	RegOverridePredefKey(HKEY_CURRENT_USER, NULL);
+	RegCloseKey(root);
+	CHECK(RegDeleteTreeW(HKEY_CURRENT_USER, name.c_str()) == ERROR_SUCCESS);
 }
 
 int main()
@@ -242,7 +306,8 @@ int main()
 	BookmarkFile();
 	Places();
 	Tabs();
-	SavedSessions();
+	SavedProfiles();
+	OpenedFiles();
 	printf("%d checks, %d failed\n", s_Checks, s_Failures);
 	return s_Failures == 0 ? 0 : 1;
 }

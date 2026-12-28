@@ -1,6 +1,7 @@
 #include "Bookmarks.hpp"
 
 #include "Address.hpp"
+#include "Files.hpp"
 #include "Text.hpp"
 
 #ifndef NOMINMAX
@@ -25,43 +26,6 @@ unsigned long long FileStamp(const std::wstring& path)
 	if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info))
 		return 0;
 	return (static_cast<unsigned long long>(info.ftLastWriteTime.dwHighDateTime) << 32) | info.ftLastWriteTime.dwLowDateTime;
-}
-
-bool ReadWholeFile(const std::wstring& path, std::string& text)
-{
-	text.clear();
-	const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-		NULL, OPEN_EXISTING, 0, NULL);
-	if (file == INVALID_HANDLE_VALUE)
-		return false;
-	LARGE_INTEGER size;
-	bool ok = GetFileSizeEx(file, &size) && size.QuadPart < 16 * 1024 * 1024;
-	if (ok && size.QuadPart > 0)
-	{
-		text.resize(static_cast<std::size_t>(size.QuadPart));
-		DWORD read = 0;
-		ok = ReadFile(file, &text[0], static_cast<DWORD>(text.size()), &read, NULL) != FALSE;
-		text.resize(ok ? read : 0);
-	}
-	CloseHandle(file);
-	return ok;
-}
-
-// Writes beside the file and then swaps the two, so that a crash cannot lose what was there.
-bool WriteWholeFile(const std::wstring& path, const std::string& text)
-{
-	CreateDirectoryW(path.substr(0, path.find_last_of(L"\\/")).c_str(), NULL);
-	const std::wstring draft = path + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
-	const HANDLE file = CreateFileW(draft.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-	if (file == INVALID_HANDLE_VALUE)
-		return false;
-	DWORD written = 0;
-	const bool ok = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, NULL) && written == text.size();
-	CloseHandle(file);
-	if (ok && MoveFileExW(draft.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
-		return true;
-	DeleteFileW(draft.c_str());
-	return false;
 }
 
 } // namespace

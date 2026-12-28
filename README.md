@@ -75,7 +75,7 @@ It can all be typed as well:
 
 EuroScope's own commands and aliases come first, so a bookmark cannot use one of their names.
 
-Bookmarks are shared by all profiles and saved at once, in `%APPDATA%\ESWebView\bookmarks.txt`. The file can be edited by hand, also while EuroScope is running.
+Bookmarks are shared by all profiles and saved at once, in `ESWebViewData\bookmarks.txt` next to the DLL. The file can be edited by hand, also while EuroScope is running.
 
 ## Window commands
 
@@ -94,12 +94,29 @@ Bookmarks are shared by all profiles and saved at once, in `%APPDATA%\ESWebView\
 | `.webview 2` | Show or hide window 2. `on`, `off`, `open`, `tab`, `zoom`, `reload`, `reset` and `bookmark` work here too |
 | `.webview 2 name Charts` | Give window 2 a name for its title bar. Without a name, take it away |
 | `.webview 2 remove` | Remove window 2 |
+| `.webview profile` | Tell which file this profile uses, and which others there are |
+| `.webview profile South` | Go over to the windows kept as `South`, or give that name to the open ones if there are none |
 
-### What is remembered
+## What is remembered, and where
 
 Every window comes back as you left it: its place and size, its tabs, and how far each page or PDF was scrolled and zoomed. Each profile has its own windows.
 
-This is saved all the time in `%APPDATA%\ESWebView\sessions.txt`, so it does not matter what you answer when EuroScope asks to save its settings. The windows and tabs, though not the scrolling, are kept with the profile's plug-in settings as well, and go along when you copy a profile to another computer.
+This is in a folder `ESWebViewData` next to `ESWebView.dll`, so it goes along when you copy or share a pack of EuroScope files:
+
+| File | Holds |
+|---|---|
+| `bookmarks.txt` | The bookmarks and their commands, for all profiles |
+| `profiles\South.txt` | The windows and tabs of the profile `South.prf` |
+
+The files are saved all the time, whatever you answer when EuroScope asks to save its settings. But save them **once for each profile**, so that EuroScope keeps the name of its file. The setting is `ESWebView:Profile:South`, in the plug-in settings file that the `.prf` names.
+
+- A profile without that setting gets a file named after its `.prf`. When the plugin cannot tell which `.prf` is open, the file is called `Profile`, and `.webview profile South` gives it a better name.
+- It never takes the file of another profile. If there is a `South.txt` from another `South.prf`, it makes `South 2.txt`.
+- Profiles that share a plug-in settings file, as `South.prf` and `South SMR.prf` may, also share their windows. So does a copy of a profile, until it gets another name with `.webview profile`.
+- If the plugin may not write next to the DLL, it uses `%APPDATA%\ESWebView` instead.
+- Bookmarks and windows of version 1.2 are taken over. Its files stay where they were, as a backup.
+
+**Before you share a pack**, look at what is in `ESWebViewData`: whoever gets it sees your bookmarks and the addresses of your open tabs. Sign-ins and cookies are never in there. Delete the `profiles` folder to share the bookmarks only.
 
 ## Good to know
 
@@ -118,7 +135,7 @@ It needs the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and us
 
 If EuroScope will not load the plugin, right click the DLL, choose Properties and tick **Unblock** if it is there. If that does not help, install the [Visual C++ runtime for x86](https://aka.ms/vs/17/release/vc_redist.x86.exe).
 
-To update, close EuroScope and replace the DLL.
+To update, close EuroScope and replace the DLL. Leave the `ESWebViewData` folder next to it.
 
 ## Build
 
@@ -132,5 +149,5 @@ Open [ESWebView.sln](ESWebView.sln), choose **Release** and **Win32**, and build
 
 | Program | Purpose |
 |---|---|
-| `unit_tests` | Checks addresses, bookmarks, commands, window placement, tab sizes and saved sessions |
+| `unit_tests` | Checks addresses, bookmarks, commands, window placement, tab sizes and the files of profiles |
 | `browser_test [--mta] [folder for pictures]` | Runs real windows over a stand-in for EuroScope, using the mouse and keyboard for about a minute. `--mta` does it in the COM mode that some other plugins put EuroScope in, so run it both ways |

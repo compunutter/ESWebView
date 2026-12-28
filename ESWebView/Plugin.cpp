@@ -1,11 +1,11 @@
 #include "Plugin.hpp"
 
 #include "Address.hpp"
+#include "Files.hpp"
 #include "Layout.hpp"
 #include "Text.hpp"
 
 #include <objbase.h>
-#include <shlobj.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -19,7 +19,6 @@ namespace
 // Keeps a stuck key from opening windows without end. Each one is a browser tab.
 const std::size_t kMostWindows = 20;
 
-// EuroScope reads its settings back in lines of limited length.
 const std::size_t kLongestAddress = 1000;
 const std::size_t kLongestTitle = 100;
 
@@ -45,12 +44,30 @@ HWND FindMainWindow()
 	return search.window;
 }
 
-// Not with the settings of a profile, because the bookmarks are for all of them.
-std::wstring DataPath(const wchar_t* name)
+// The files are often on a synchronised drive, and scrolling changes them all the time.
+const ULONGLONG kSaveEvery = 5000;
+
+// The name of the file, in EuroScope's settings.
+const char kProfile[] = "Profile";
+
+// For a profile that nobody has named.
+const wchar_t kUnnamed[] = L"Profile";
+
+bool IsUnnamed(const std::wstring& name)
 {
-	wchar_t folder[MAX_PATH] = L"";
-	SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, SHGFP_TYPE_CURRENT, folder);
-	return std::wstring(folder) + L"\\ESWebView\\" + name;
+	const std::wstring start = std::wstring(kUnnamed) + L" ";
+	return name == kUnnamed || (name.compare(0, start.size(), start) == 0 && name.size() > start.size()
+		&& name.find_first_not_of(L"0123456789", start.size()) == std::wstring::npos);
+}
+
+// The bookmarks are for all profiles. Those of version 1.2 are copied, not moved.
+std::wstring BookmarksPath(const std::wstring& folder)
+{
+	const std::wstring path = folder + L"\\bookmarks.txt";
+	const std::wstring old = OldDataFolder() + L"\\bookmarks.txt";
+	if (!FileExists(path) && FileExists(old))
+		CopyFileW(old.c_str(), path.c_str(), TRUE);
+	return path;
 }
 
 // Settings are stored in lines of fields that EuroScope separates with colons.
@@ -95,17 +112,19 @@ CESWebViewPlugin::CESWebViewPlugin()
 	: EuroScopePlugIn::CPlugIn(
 		EuroScopePlugIn::COMPATIBILITY_CODE,
 		"ESWebView",
-		"1.2.0",
+		"1.3.0",
 		"George Complin",
 		"Copyright (C) 2026 George Complin")
-	, m_Bookmarks(DataPath(L"bookmarks.txt"))
-	, m_Sessions(DataPath(L"sessions.txt"))
+	, m_Folder(DataFolder())
+	, m_Bookmarks(BookmarksPath(m_Folder))
+	, m_Profiles(m_Folder + L"\\profiles")
 {
 }
 
 CESWebViewPlugin::~CESWebViewPlugin()
 {
-	SaveSession();
+	if (!m_Profile.empty())
+		SaveProfile(true);
 	m_Removed.clear();
 	m_Windows.clear();
 	Browser::Shutdown();
@@ -119,10 +138,7 @@ bool CESWebViewPlugin::HaveWindows()
 	m_Owner = FindMainWindow();
 	if (m_Owner == NULL)
 		return false;
-	m_Values = m_Sessions.Begin(ProfileKey());
-	for (const int number : LoadNumbers())
-		m_Windows.push_back(std::make_unique<MiniWindow>(number, m_Owner, LoadSettings(number), *this));
-	RedrawAll();
+	BeginProfile();
 	return true;
 }
 
@@ -215,8 +231,11 @@ void CESWebViewPlugin::OnTimer(int Counter)
 	(void)Counter;
 	m_Removed.erase(std::remove_if(m_Removed.begin(), m_Removed.end(),
 		[](const std::unique_ptr<MiniWindow>& window) { return !window->IsBusy(); }), m_Removed.end());
-	HaveWindows();
-	SaveSession();
+	if (HaveWindows())
+	{
+		FollowProfile();
+		SaveProfile(false);
+	}
 
 	// Another EuroScope or a text editor may have changed them.
 	if (m_Bookmarks.Refresh())
@@ -248,7 +267,7 @@ bool CESWebViewPlugin::OnCompileCommand(const char* sCommandLine)
 		RunBookmark(bookmark, line);
 	else if (command.action == WindowCommand::Action::Unknown)
 		Tell(L"Usage: .webview, or with on, off, reset, reload, zoom 80, open docs.vatsim.uk, tab docs.vatsim.uk, tab 2, bookmark .vukdocs, unbookmark .vukdocs, "
-			L"bookmarks, new, list. For one window .webview 2, or with name Charts, remove, or any of these but the last four");
+			L"bookmarks, new, list, profile South. For one window .webview 2, or with name Charts, remove, or any of these but the last five");
 	else if (command.number == 0)
 		Run(command);
 	else if (MiniWindow* window = Find(command.number))
@@ -317,6 +336,9 @@ void CESWebViewPlugin::Run(const WindowCommand& command)
 		break;
 	case Action::Unbookmark:
 		RemoveBookmark(command.text);
+		break;
+	case Action::Profile:
+		UseProfile(command.text);
 		break;
 	default:
 		break;
@@ -475,19 +497,231 @@ void CESWebViewPlugin::SettingsChanged()
 		numbers += (numbers.empty() ? "" : ",") + std::to_string(window->Number());
 		SaveSettings(window->Number(), window->Settings());
 	}
-	SaveValue("Windows", "Web windows", numbers);
+	m_Values["Windows"] = numbers;
 }
 
-// Once a second at most, as scrolling changes them all the time.
-void CESWebViewPlugin::SaveSession()
+// ---- the profile and its file ----------------------------------------------------------
+
+// Finds out which file has the windows of this profile. One that has none yet gets a new one,
+// but not before there is something to save. It never takes that of another profile.
+void CESWebViewPlugin::BeginProfile()
 {
-	if (m_Unsaved)
-		m_Sessions.Save(ProfileKey(), m_Values);
-	m_Unsaved = false;
+	m_Profile = Profiles::Clean(FromUtf8(ProfileValue(kProfile)));
+	m_Kept = !m_Profile.empty();
+	m_Wanted.clear();
+	m_Origin.clear();
+
+	const OpenedFile opened = FindOpenedFile();
+	m_Wanted = Profiles::Clean(opened.name);
+	if (!opened.path.empty())
+		m_Origin = Profiles::Key(ToUtf8(Lower(opened.path)));
+
+	// The settings may not have been saved since it got its file.
+	if (m_Profile.empty() && !m_Origin.empty())
+		for (const std::wstring& name : m_Profiles.Names())
+		{
+			Profiles::Values values;
+			if (m_Profiles.Load(name, values) == Profiles::Result::Fine && values["Origin"] == m_Origin)
+			{
+				SetProfile(name);
+				break;
+			}
+		}
+
+	if (!m_Profile.empty())
+	{
+		OpenProfile();
+		return;
+	}
+	m_Values.clear();
+	m_Saved.clear();
+	m_Locked = false;
+	m_Old = !ProfileValue("Windows").empty();
+	if (m_Old)
+	{
+		std::string text;
+		ReadWholeFile(OldDataFolder() + L"\\sessions.txt", text);
+		m_Values = Profiles::FromSessions(text, OldKey());
+		m_Old = m_Values.empty();
+	}
+	const bool carriedOver = m_Old || !m_Values.empty();
+	OpenWindows();
+	if (carriedOver)
+		SettingsChanged();
 }
 
-// Tells the settings of one profile from those of others, and from earlier ones of its own.
-std::string CESWebViewPlugin::ProfileKey()
+void CESWebViewPlugin::OpenProfile()
+{
+	m_Old = false;
+	m_Told = false;
+	const Profiles::Result result = m_Profiles.Load(m_Profile, m_Values);
+	m_Locked = result == Profiles::Result::Unreadable;
+	if (m_Locked)
+		Tell(L"The windows of this profile could not be read, and will not be saved: " + m_Profiles.PathOf(m_Profile));
+	else if (result == Profiles::Result::Missing)
+		Tell(L"The windows of this profile were not found, so they start anew: " + m_Profiles.PathOf(m_Profile));
+	m_Saved = m_Values;
+	const std::string origin = m_Values["Origin"];
+	if (!origin.empty())
+		m_Origin = origin;
+	OpenWindows();
+}
+
+void CESWebViewPlugin::OpenWindows()
+{
+	std::vector<std::pair<int, WindowSettings>> all;
+	for (const int number : LoadNumbers())
+		all.emplace_back(number, LoadSettings(number));
+	m_Used = 0;
+	for (const auto& one : all)
+		m_Windows.push_back(std::make_unique<MiniWindow>(one.first, m_Owner, one.second, *this));
+	m_Unsaved = false;
+	RedrawAll();
+}
+
+void CESWebViewPlugin::CloseWindows()
+{
+	std::vector<std::unique_ptr<MiniWindow>> closed;
+	closed.swap(m_Windows);
+	for (auto& window : closed)
+	{
+		window->Show(false);
+		m_Removed.push_back(std::move(window));
+	}
+}
+
+// "Load all settings" in EuroScope may bring back another name, or none if it was not saved.
+void CESWebViewPlugin::FollowProfile()
+{
+	const std::wstring name = Profiles::Clean(FromUtf8(ProfileValue(kProfile)));
+	if (name == m_Profile)
+		m_Kept = !m_Profile.empty();
+	else if (!name.empty())
+	{
+		if (!m_Profile.empty())
+			SaveProfile(true);
+		CloseWindows();
+		m_Profile = name;
+		m_Kept = true;
+		OpenProfile();
+	}
+	else if (m_Kept)
+	{
+		m_Kept = false;
+		SetProfile(m_Profile);
+	}
+}
+
+void CESWebViewPlugin::SetProfile(const std::wstring& name)
+{
+	m_Profile = name;
+	m_Told = false;
+	SaveDataToSettings(kProfile, "Web windows file", ToUtf8(name).c_str());
+}
+
+bool CESWebViewPlugin::NameProfile()
+{
+	const std::wstring name = m_Profiles.Reserve(m_Wanted.empty() ? kUnnamed : m_Wanted);
+	if (name.empty())
+		return false;
+	SetProfile(name);
+	Tell(L"The web windows of this profile are now kept under the name " + name + L". Save the settings in EuroScope once, so that it finds them again"
+		+ (IsUnnamed(name) ? L". To give it a better name: .webview profile South" : L""));
+	return true;
+}
+
+void CESWebViewPlugin::SaveProfile(bool now)
+{
+	if (!m_Unsaved || m_Locked)
+		return;
+	const ULONGLONG time = GetTickCount64();
+	if (!now && !m_Profile.empty() && time - m_SavedAt < kSaveEvery)
+		return;
+	m_SavedAt = time;
+
+	bool saved = !m_Profile.empty() || NameProfile();
+	if (saved)
+	{
+		Profiles::Values values = m_Values;
+		if (!m_Origin.empty())
+			values["Origin"] = m_Origin;
+		saved = values == m_Saved || m_Profiles.Save(m_Profile, values);
+		if (saved)
+			m_Saved = values;
+	}
+	m_Unsaved = !saved;		// a drive that synchronises may be reading it, so try again
+	if (saved)
+		m_Told = false;
+	else if (!m_Told)
+	{
+		m_Told = true;
+		Tell(L"The web windows could not be saved in " + m_Folder);
+	}
+}
+
+// ".webview profile South" goes over to the windows of that name if there are any. If not, it
+// is a new name for those that are open.
+void CESWebViewPlugin::UseProfile(const std::wstring& text)
+{
+	if (text.empty())
+	{
+		if (m_Profile.empty())
+			Tell(L"This profile has no windows saved yet. They will go to " + m_Profiles.PathOf(m_Wanted.empty() ? kUnnamed : m_Wanted));
+		else
+			Tell(L"This profile uses " + m_Profile + L"   " + m_Profiles.PathOf(m_Profile));
+		std::wstring others;
+		for (const std::wstring& name : m_Profiles.Names())
+			if (name != m_Profile)
+				others += (others.empty() ? L"" : L", ") + name;
+		if (!others.empty())
+			Tell(L"There are also: " + others);
+		return;
+	}
+	const std::wstring name = Profiles::Clean(text);
+	if (name.empty())
+	{
+		Tell(L"\"" + text + L"\" cannot be the name of a file");
+		return;
+	}
+	const std::wstring existing = m_Profiles.Existing(name);
+	if (!existing.empty() && existing == m_Profile)
+	{
+		Tell(L"This profile uses " + m_Profile + L" already");
+		return;
+	}
+	if (!m_Profile.empty())
+		SaveProfile(true);
+
+	if (!existing.empty())
+	{
+		m_Origin.clear();
+		SetProfile(existing);
+		CloseWindows();
+		OpenProfile();
+	}
+	else
+	{
+		if (m_Locked)
+		{
+			Tell(L"The windows of this profile could not be read, so they cannot get another name");
+			return;
+		}
+
+		// Another profile may go by a name that somebody chose, so that one stays as well.
+		if (!m_Profile.empty() && IsUnnamed(m_Profile))
+			m_Profiles.Rename(m_Profile, name);
+		else if (!m_Profile.empty())
+			m_Origin.clear();
+		SetProfile(name);
+		m_Saved.clear();
+		SettingsChanged();
+		SaveProfile(true);
+	}
+	Tell(L"This profile now uses " + m_Profile + L". Save the settings in EuroScope once, so that it does next time");
+}
+
+// What version 1.2 knew the settings of a profile by.
+std::string CESWebViewPlugin::OldKey()
 {
 	std::string all = ProfileValue("Windows");
 	for (const std::wstring& field : Split(FromUtf8(all), L','))
@@ -500,12 +734,12 @@ std::string CESWebViewPlugin::ProfileKey()
 			for (const char* name : { "Zoom", "Page", "Title" })
 				all += "\n" + ProfileValue(Variable(number, i, name));
 	}
-	return Sessions::Key(all);
+	return Profiles::Key(all);
 }
 
 std::string CESWebViewPlugin::LoadValue(const std::string& variable)
 {
-	if (m_Values.empty())
+	if (m_Old)
 		return ProfileValue(variable);
 	const auto found = m_Values.find(variable);
 	return found == m_Values.end() ? std::string() : found->second;
@@ -517,37 +751,24 @@ std::string CESWebViewPlugin::ProfileValue(const std::string& variable)
 	return value == NULL ? std::string() : std::string(value);
 }
 
-void CESWebViewPlugin::SaveValue(const std::string& variable, const std::string& description, const std::string& value)
-{
-	m_Values[variable] = value;
-
-	// Saving marks EuroScope's settings as changed, so only do it when they are.
-	if (ProfileValue(variable) != value)
-		SaveDataToSettings(variable.c_str(), description.c_str(), value.c_str());
-}
-
 void CESWebViewPlugin::SaveSettings(int number, const WindowSettings& settings)
 {
-	const std::string window = "Web window " + std::to_string(number);
 	char buffer[128];
 	const RECT& place = settings.place;
 	snprintf(buffer, sizeof(buffer), "%ld,%ld,%ld,%ld", place.left, place.top, place.right - place.left, place.bottom - place.top);
-	SaveValue(Variable(number, "Place"), window + " position and size", buffer);
+	m_Values[Variable(number, "Place")] = buffer;
 	snprintf(buffer, sizeof(buffer), "%d,%d,%d", settings.shown, settings.collapsed, settings.toolbar);
-	SaveValue(Variable(number, "Show"), window + " shown, collapsed, address bar", buffer);
-	SaveValue(Variable(number, "Name"), window + " name", Stored(settings.name));
+	m_Values[Variable(number, "Show")] = buffer;
+	m_Values[Variable(number, "Name")] = Stored(settings.name);
 	snprintf(buffer, sizeof(buffer), "%u,%d", static_cast<unsigned>(settings.tabs.size()), settings.tab + 1);
-	SaveValue(Variable(number, "Tabs"), window + " tabs, the one in front", buffer);
+	m_Values[Variable(number, "Tabs")] = buffer;
 	for (std::size_t i = 0; i < settings.tabs.size(); ++i)
 	{
 		const TabSettings& tab = settings.tabs[i];
-		const std::string which = window + " tab " + std::to_string(i + 1);
 		snprintf(buffer, sizeof(buffer), "%.3f", tab.zoom);
-		SaveValue(Variable(number, i, "Zoom"), which + " zoom", buffer);
-		SaveValue(Variable(number, i, "Page"), which + " page", tab.address.size() > kLongestAddress ? std::string() : Stored(tab.address));
-		SaveValue(Variable(number, i, "Title"), which + " title", Stored(Trim(tab.title.substr(0, kLongestTitle))));
-
-		// Not with the profile, or EuroScope would ask about saving it after every scroll.
+		m_Values[Variable(number, i, "Zoom")] = buffer;
+		m_Values[Variable(number, i, "Page")] = tab.address.size() > kLongestAddress ? std::string() : Stored(tab.address);
+		m_Values[Variable(number, i, "Title")] = Stored(Trim(tab.title.substr(0, kLongestTitle)));
 		m_Values[Variable(number, i, "Scroll")] = ToUtf8(tab.scroll);
 	}
 }
@@ -603,8 +824,8 @@ WindowSettings CESWebViewPlugin::LoadSettings(int number)
 		{
 			tab.address = address;
 			tab.title = RestoredText(LoadValue(Variable(number, i, "Title")));
-			// Before there were sessions, the zoom that fits a PDF was saved as the user's.
-			if (m_Values.empty() && Lower(address).find(L".pdf") != std::wstring::npos)
+			// Before version 1.2 the zoom that fits a PDF was saved as the user's.
+			if (m_Old && Lower(address).find(L".pdf") != std::wstring::npos)
 				tab.zoom = 1.0;
 			tab.scroll = FromUtf8(LoadValue(Variable(number, i, "Scroll")));
 		}

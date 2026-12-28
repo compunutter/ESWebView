@@ -7,11 +7,11 @@ namespace ESWebView
 
 struct WindowCommand
 {
-	enum class Action { Unknown, Toggle, Show, Hide, Reset, Reload, New, Tab, List, Name, Remove, Zoom, Open, Bookmarks, Bookmark, Unbookmark };
+	enum class Action { Unknown, Toggle, Show, Hide, Reset, Reload, New, Tab, List, Name, Remove, Zoom, Open, Bookmarks, Bookmark, Unbookmark, Profile };
 
 	Action action = Action::Unknown;
 	int number = 0;			// the window it is for, or 0 for all of them or the one used last
-	std::wstring text;		// the new name, the address, the percentage or the bookmark
+	std::wstring text;		// the new name, the address, the percentage, the bookmark or the profile
 };
 
 // Reads ".webview [number] [action] [text]". False when the line is not meant for this
